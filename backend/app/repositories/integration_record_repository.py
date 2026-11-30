@@ -62,6 +62,8 @@ class IntegrationRecordRepository:
             raise ValueError("Integration provider or product does not match the record")
         if product == "books" and integration.selected_organization_id != str(external_organization_id):
             raise ValueError("Record organization does not match the selected Books organization")
+        if provider == "business_central" and integration.business_central_company_id != str(external_organization_id):
+            raise ValueError("Record company does not match the selected Business Central company")
 
         query = select(IntegrationRecord).where(
             IntegrationRecord.user_id == user_id,
@@ -76,8 +78,8 @@ class IntegrationRecordRepository:
         now = datetime.now(timezone.utc)
         values = {
             "raw_data": payload,
-            "source_created_at": self._source_time(payload, "Created_Time", "created_time", "created_at"),
-            "source_modified_at": self._source_time(payload, "Modified_Time", "modified_time", "last_modified_time", "updated_at"),
+            "source_created_at": self._source_time(payload, "Created_Time", "created_time", "created_at", "systemCreatedAt"),
+            "source_modified_at": self._source_time(payload, "Modified_Time", "modified_time", "last_modified_time", "updated_at", "systemModifiedAt"),
             "last_synced_at": now,
         }
         if existing:

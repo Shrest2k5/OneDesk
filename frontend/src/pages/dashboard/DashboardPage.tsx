@@ -354,7 +354,7 @@ export const DashboardPage: React.FC = () => {
                 <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">Coming Soon</span>
               </div>
               <div className="flex items-center justify-between p-2 rounded bg-slate-800/40 text-slate-400">
-                <span>SAP S/4HANA</span>
+                <span>Business Central</span>
                 <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">Coming Soon</span>
               </div>
             </div>

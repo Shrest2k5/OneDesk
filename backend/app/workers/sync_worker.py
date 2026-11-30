@@ -11,6 +11,8 @@ from app.repositories.integration_repository import IntegrationRepository
 from app.services.sync_service import SyncService
 from app.services.books_transactions_service import BooksTransactionsService
 from app.services.books_purchases_service import BooksPurchasesService
+from app.integrations.business_central.client import BusinessCentralAPIError
+from app.integrations.business_central.exceptions import BusinessCentralTokenExpiredError
 
 celery_logger = get_task_logger(__name__)
 
@@ -19,7 +21,7 @@ RESOURCE_TYPES_BY_PRODUCT = {
     # Books financial transactions use the dedicated Books transactions service;
     # the shared task supports the paginated resources implemented by the ERP adapter.
     "books": ("contacts", "invoices"),
-    "erp": ("contacts", "customers", "vendors", "invoices", "bills", "credit_notes", "payments", "transactions"),
+    "erp": ("contacts", "customers", "vendors", "items", "invoices", "bills", "credit_notes", "payments", "transactions"),
 }
 
 
@@ -117,7 +119,12 @@ def sync_resource_task(
     except Exception as exc:
         celery_logger.error(f"Error in sync_resource_task: {exc}")
         # Retry only for transient failures, don't retry if record not found
-        retryable = "not found" not in str(exc).lower() and "revoked" not in str(exc).lower()
+        if isinstance(exc, BusinessCentralAPIError):
+            retryable = exc.status_code not in {400, 401, 403, 404}
+        elif isinstance(exc, BusinessCentralTokenExpiredError):
+            retryable = False
+        else:
+            retryable = "not found" not in str(exc).lower() and "revoked" not in str(exc).lower()
         if retryable and self.request.retries < self.max_retries:
             if sync_id:
                 async def reset():

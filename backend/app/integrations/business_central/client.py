@@ -141,6 +141,78 @@ class BusinessCentralClient:
             next_url = self._validate_next_link(raw_next) if raw_next else None
         return companies
 
+    async def list_resource(
+        self,
+        environment_name: str,
+        company_id: str,
+        resource_name: str,
+        modified_since: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Fetch every page of one standard API resource for one company."""
+        if not company_id.strip() or not resource_name.strip():
+            raise BusinessCentralAPIError("Business Central company and resource are required.", 400)
+        safe_company_id = quote(company_id.strip(), safe="-")
+        safe_resource = quote(resource_name.strip(), safe="")
+        url = self._api_url(environment_name, f"companies({safe_company_id})/{safe_resource}")
+        params: Optional[Dict[str, Any]] = {"$filter": f"systemModifiedAt ge {modified_since}"} if modified_since else None
+        records: List[Dict[str, Any]] = []
+        next_url: Optional[str] = url
+        first_request = True
+        while next_url:
+            payload = await self._request("GET", next_url, params=params if first_request else None)
+            first_request = False
+            page = payload.get("value", [])
+            if not isinstance(page, list):
+                raise BusinessCentralAPIError("Business Central returned an invalid resource response.", 502)
+            records.extend(item for item in page if isinstance(item, dict))
+            raw_next = payload.get("@odata.nextLink") or payload.get("@odata.nextlink")
+            next_url = self._validate_next_link(raw_next) if raw_next else None
+        return records
+
+    @staticmethod
+    def _address(item: Dict[str, Any]) -> Dict[str, Any]:
+        fields = {
+            "line1": item.get("addressLine1"), "line2": item.get("addressLine2"),
+            "city": item.get("city"), "state": item.get("state"),
+            "country": item.get("country"), "postal_code": item.get("postalCode"),
+        }
+        return {key: value for key, value in fields.items() if value not in (None, "")}
+
+    @classmethod
+    def _base_record(cls, item: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "id": item.get("id"),
+            "external_id": str(item["id"]) if item.get("id") is not None else None,
+            "display_name": item.get("displayName") or item.get("name"),
+            "email": item.get("email"),
+            "phone": item.get("phoneNumber") or item.get("phone"),
+            "address": cls._address(item),
+            "currency": item.get("currencyCode"),
+            "status": item.get("status") or ("blocked" if item.get("blocked") is True else None),
+            "created_at": item.get("systemCreatedAt"),
+            "updated_at": item.get("systemModifiedAt") or item.get("lastModifiedDateTime"),
+            "raw_data": item,
+        }
+
+    @classmethod
+    def normalize_record(cls, resource_type: str, item: Dict[str, Any]) -> Dict[str, Any]:
+        result = cls._base_record(item)
+        if resource_type == "customers":
+            result["customer_number"] = item.get("number")
+        elif resource_type == "vendors":
+            result["vendor_number"] = item.get("number")
+        elif resource_type == "contacts":
+            result.update({"contact_number": item.get("number"), "company_name": item.get("companyName"), "company_id": item.get("companyId")})
+        elif resource_type == "items":
+            result.update({
+                "item_number": item.get("number"), "description": item.get("displayName") or item.get("description"),
+                "unit_price": item.get("unitPrice"), "unit_of_measure": item.get("unitOfMeasureCode"),
+                "inventory": item.get("inventory"), "unit_cost": item.get("unitCost"),
+            })
+        else:
+            raise BusinessCentralAPIError(f"Unsupported Business Central resource '{resource_type}'", 400)
+        return result
+
     @staticmethod
     def _normalize_company(item: Dict[str, Any]) -> Dict[str, Any]:
         company_id = item.get("id")

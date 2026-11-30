@@ -226,6 +226,8 @@ class SyncService:
                         )
                         if integration.provider == "odoo":
                             external_organization_id = integration.external_database or integration.api_domain or "odoo-default"
+                        elif integration.provider == "business_central":
+                            external_organization_id = integration.business_central_company_id
                         stored_resource_type = "contacts" if (integration.provider == "odoo" and resource_type in {"contacts", "customers", "vendors"}) else resource_type
                         outcome = await self.record_repo.upsert(
                             user_id=integration.user_id,

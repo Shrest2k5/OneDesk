@@ -123,7 +123,26 @@ class BusinessCentralIntegration(BaseERPIntegration):
         }
 
     async def fetch_records(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
-        raise NotImplementedError("Business Central synchronization is planned for a later milestone.")
+        integration: Integration = kwargs["integration"]
+        session = kwargs.get("session")
+        if session is None:
+            raise ValueError("A database session is required for Business Central synchronization")
+        if integration.status != "active":
+            raise ValueError("Business Central integration must have an active company before synchronization")
+        environment_name = integration.business_central_environment_name
+        company_id = integration.business_central_company_id
+        if not environment_name or not company_id:
+            raise ValueError("Business Central environment and company must be selected before synchronization")
+        resource_type = kwargs.get("resource_type", "contacts")
+        if resource_type not in {"customers", "vendors", "contacts", "items"}:
+            raise ValueError(f"Business Central synchronization does not support resource '{resource_type}'")
+        raw_items = await self.client(integration, session).list_resource(
+            environment_name, company_id, resource_type, kwargs.get("modified_since")
+        )
+        return {
+            "data": [BusinessCentralClient.normalize_record(resource_type, item) for item in raw_items],
+            "info": {"more_records": False},
+        }
 
     async def get_record(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
         raise NotImplementedError("Business Central synchronization is planned for a later milestone.")

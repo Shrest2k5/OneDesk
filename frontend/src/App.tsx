@@ -12,6 +12,7 @@ import { RegisterPage } from '@/pages/auth/RegisterPage'
 import { DashboardPage } from '@/pages/dashboard/DashboardPage'
 import { IntegrationsPage } from '@/pages/integrations/IntegrationsPage'
 import { ZohoCallbackPage } from '@/pages/integrations/ZohoCallbackPage'
+import { BusinessCentralCallbackPage } from '@/pages/integrations/BusinessCentralCallbackPage'
 import { ContactsPage } from '@/pages/crm/ContactsPage'
 import { BooksContactsPage } from '@/pages/books/BooksContactsPage'
 import { BooksInvoicesPage } from '@/pages/books/BooksInvoicesPage'
@@ -54,6 +55,7 @@ export const App: React.FC = () => {
             {/* OAuth Callback Handshake */}
             <Route path="/integrations/zoho/callback" element={<ZohoCallbackPage />} />
             <Route path="/integrations/zoho/books/callback" element={<ZohoCallbackPage />} />
+            <Route path="/integrations/business-central/callback" element={<BusinessCentralCallbackPage />} />
 
             {/* Protected SaaS Application Routes */}
             <Route element={<ProtectedRoute />}>

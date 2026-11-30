@@ -1,4 +1,4 @@
-export type IntegrationStatus = 'active' | 'expired' | 'revoked' | 'error'
+export type IntegrationStatus = 'active' | 'pending' | 'expired' | 'revoked' | 'error'
 
 export interface Integration {
   id: string
@@ -7,6 +7,11 @@ export interface Integration {
   connection_name: string
   external_account_id?: string | null
   external_database?: string | null
+  selected_organization_id?: string | null
+  business_central_tenant_id?: string | null
+  business_central_environment_name?: string | null
+  business_central_company_id?: string | null
+  business_central_company_name?: string | null
   status: IntegrationStatus
   api_domain?: string | null
   token_expires_at?: string | null
@@ -44,6 +49,37 @@ export interface OdooConnectResponse {
   api_domain?: string | null
   external_database?: string | null
   status: IntegrationStatus
+}
+
+export interface BusinessCentralConnectRequest {
+  connection_name: string
+  integration_id?: string
+}
+
+export interface BusinessCentralConnectResponse {
+  authorization_url: string
+  state: string
+}
+
+export interface BusinessCentralEnvironment {
+  name: string
+  type?: string | null
+  status?: string | null
+  application_version?: string | null
+  raw?: Record<string, any>
+}
+
+export interface BusinessCentralEnvironmentsResponse {
+  data: BusinessCentralEnvironment[]
+  source: string
+  warning?: string | null
+}
+
+export interface BusinessCentralCompany {
+  id: string
+  display_name: string
+  name?: string | null
+  raw?: Record<string, any>
 }
 
 export interface ConnectionHealthStatus {

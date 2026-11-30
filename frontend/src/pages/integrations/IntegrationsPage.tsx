@@ -24,6 +24,7 @@ import { integrationsApi } from '@/api/integrations'
 import { useIntegrations } from '@/context/IntegrationContext'
 import { formatDate, formatRelativeTime } from '@/lib/utils'
 import { ZohoBooksOrganizations } from '@/components/integrations/ZohoBooksOrganizations'
+import { BusinessCentralCompanyModal } from '@/components/integrations/BusinessCentralCompanyModal'
 import type { Integration, ZohoDataCenter, ConnectionHealthStatus } from '@/types/integration'
 
 const ZOHO_DATA_CENTERS = [
@@ -57,9 +58,13 @@ export const IntegrationsPage: React.FC = () => {
   const [odooDatabase, setOdooDatabase] = useState('')
   const [odooReconnectId, setOdooReconnectId] = useState<string | undefined>(undefined)
   const [odooConnectError, setOdooConnectError] = useState<string | null>(null)
+  const [isBcConnectModalOpen, setIsBcConnectModalOpen] = useState(false)
+  const [bcConnectionName, setBcConnectionName] = useState('My Business Central')
+  const [bcConnectError, setBcConnectError] = useState<string | null>(null)
 
   const [inspectIntegration, setInspectIntegration] = useState<Integration | null>(null)
   const [booksOrganizationsIntegration, setBooksOrganizationsIntegration] = useState<Integration | null>(null)
+  const [bcCompanyIntegration, setBcCompanyIntegration] = useState<Integration | null>(null)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
 
   // Status check state
@@ -90,6 +95,12 @@ export const IntegrationsPage: React.FC = () => {
     setOdooDatabase(integration?.external_database || '')
     setOdooApiKey('')
     setIsOdooConnectModalOpen(true)
+  }
+
+  const openBcConnectDialog = () => {
+    setBcConnectError(null)
+    setBcConnectionName('My Business Central')
+    setIsBcConnectModalOpen(true)
   }
 
   // Connect mutation
@@ -142,6 +153,18 @@ export const IntegrationsPage: React.FC = () => {
       refetchIntegrations()
     },
     onError: (err: any) => setOdooConnectError(err.message || 'Failed to validate the Odoo connection.'),
+  })
+
+  const bcConnectMutation = useMutation({
+    mutationFn: () => integrationsApi.initiateBusinessCentralConnect({
+      connection_name: bcConnectionName.trim(),
+    }),
+    onSuccess: (data) => {
+      window.location.href = data.authorization_url
+    },
+    onError: (err: any) => {
+      setBcConnectError(err.message || 'Failed to initiate Business Central OAuth connection.')
+    },
   })
 
   // Disconnect mutation
@@ -229,8 +252,8 @@ export const IntegrationsPage: React.FC = () => {
                 <tr>
                   <th className="py-3 px-4">Connection Name</th>
                   <th className="py-3 px-4">Provider</th>
-                  <th className="py-3 px-4">Org / Account ID</th>
-                  <th className="py-3 px-4">API Domain</th>
+                  <th className="py-3 px-4">Org / Company / Account</th>
+                  <th className="py-3 px-4">API Domain / Env</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Connected At</th>
                   <th className="py-3 px-4 text-right">Actions</th>
@@ -241,17 +264,62 @@ export const IntegrationsPage: React.FC = () => {
                   <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="py-3.5 px-4 font-semibold text-slate-900">
                       <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-md bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-[10px] uppercase shrink-0">
-                          {item.product.substring(0, 2)}
+                        <div
+                          className={`w-7 h-7 rounded-md flex items-center justify-center font-bold text-[10px] uppercase shrink-0 ${
+                            item.provider === 'business_central'
+                              ? 'bg-teal-50 text-teal-700'
+                              : 'bg-indigo-50 text-indigo-700'
+                          }`}
+                        >
+                          {item.provider === 'business_central' ? 'BC' : item.product.substring(0, 2)}
                         </div>
-                        <span>{item.connection_name}</span>
+                        <div>
+                          <span>{item.connection_name}</span>
+                          {item.provider === 'business_central' && item.business_central_company_name && (
+                            <div className="text-[11px] font-normal text-slate-500">
+                              {item.business_central_company_name}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </td>
-                        <td className="py-3.5 px-4 capitalize">{item.provider} {item.product}</td>
-                    <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500">
-                      {item.external_account_id || '—'}
+                    <td className="py-3.5 px-4 capitalize">
+                      {item.provider === 'business_central' ? 'Business Central' : `${item.provider} ${item.product}`}
                     </td>
-                    <td className="py-3.5 px-4 text-slate-500 text-[11px]">{item.api_domain || 'Default'}</td>
+                    <td className="py-3.5 px-4 text-[11px] text-slate-600">
+                      {item.provider === 'business_central' ? (
+                        item.business_central_company_name ? (
+                          <div>
+                            <span className="font-semibold text-slate-900">{item.business_central_company_name}</span>
+                            {item.business_central_company_id && (
+                              <div
+                                className="font-mono text-[10px] text-slate-400 truncate max-w-[140px]"
+                                title={item.business_central_company_id}
+                              >
+                                {item.business_central_company_id}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-amber-600 font-medium italic">Pending selection</span>
+                        )
+                      ) : (
+                        <span className="font-mono">{item.external_account_id || '—'}</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-500 text-[11px]">
+                      {item.provider === 'business_central' ? (
+                        item.business_central_environment_name ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-teal-50 text-teal-700 border border-teal-200">
+                            {item.business_central_environment_name}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic">No environment</span>
+                        )
+                      ) : (
+                        item.api_domain || 'Default'
+                      )}
+                    </td>
                     <td className="py-3.5 px-4">
                       <Badge variant={item.status}>{item.status}</Badge>
                     </td>
@@ -297,6 +365,16 @@ export const IntegrationsPage: React.FC = () => {
                             onClick={() => openOdooConnectDialog(item)}
                           >
                             Reconnect
+                          </Button>
+                        )}
+                        {item.provider === 'business_central' && (
+                          <Button
+                            variant={item.status === 'pending' ? 'primary' : 'ghost'}
+                            size="sm"
+                            className={item.status === 'pending' ? 'bg-teal-600 hover:bg-teal-700 text-white' : ''}
+                            onClick={() => setBcCompanyIntegration(item)}
+                          >
+                            {item.business_central_company_name ? 'Companies' : 'Select Company'}
                           </Button>
                         )}
                         <Button
@@ -471,37 +549,44 @@ export const IntegrationsPage: React.FC = () => {
             </div>
           </Card>
 
-          {/* SAP Card (Coming Soon) */}
-          <Card className="flex flex-col justify-between opacity-80 bg-slate-50/50">
+          {/* Microsoft Dynamics 365 Business Central Card */}
+          <Card className="flex flex-col justify-between border-teal-200 bg-gradient-to-b from-white to-teal-50/30">
             <div>
               <div className="flex items-center justify-between mb-4">
-                <div className="w-10 h-10 rounded-xl bg-blue-900 text-white flex items-center justify-center font-bold text-sm">
-                  SAP
+                <div className="w-10 h-10 rounded-xl bg-teal-700 text-white flex items-center justify-center font-bold text-sm shadow-sm">
+                  BC
                 </div>
-                <span className="text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-600">
-                  Coming Soon
-                </span>
+                <Badge variant="active">OAuth Available</Badge>
               </div>
-              <h4 className="text-sm font-semibold text-slate-900">SAP S/4HANA</h4>
+              <h4 className="text-sm font-semibold text-slate-900">Dynamics 365 Business Central</h4>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Planned SAP OData integration layer for Business Partner and Sales Order synchronization via SAP Cloud
-                Platform API Management.
+                Cloud ERP integration for Microsoft Dynamics 365 Business Central with multi-environment and company support.
               </p>
-              <div className="mt-4 pt-4 border-t border-slate-200/60 space-y-1.5 text-[11px] text-slate-500">
+              <div className="mt-4 pt-4 border-t border-slate-100 space-y-1.5 text-[11px] text-slate-600">
                 <div className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                  <span>SAP S/4HANA Cloud & On-Premise</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Microsoft Entra ID OAuth 2.0</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                  <span>Enterprise Business Partner APIs</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Customers, Vendors, Contacts & Items</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Credentials encrypted at rest</span>
                 </div>
               </div>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-slate-200/60">
-              <Button variant="outline" size="sm" disabled className="w-full">
-                Under Development
+            <div className="mt-6 pt-4 border-t border-slate-100">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={openBcConnectDialog}
+                className="w-full bg-teal-600 hover:bg-teal-700"
+                rightIcon={<ExternalLink className="w-3.5 h-3.5" />}
+              >
+                Connect Business Central
               </Button>
             </div>
           </Card>
@@ -660,6 +745,67 @@ export const IntegrationsPage: React.FC = () => {
         </Modal>
       )}
 
+      {/* Connect Business Central Modal */}
+      {isBcConnectModalOpen && (
+        <Modal
+          isOpen={isBcConnectModalOpen}
+          onClose={() => !bcConnectMutation.isPending && setIsBcConnectModalOpen(false)}
+          title="Connect Microsoft Dynamics 365 Business Central"
+          description="Initiate official OAuth 2.0 authorization with Microsoft Entra ID. You will be redirected to Microsoft to grant permissions."
+          maxWidth="md"
+        >
+          <div className="space-y-4 pt-2">
+            {bcConnectError && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{bcConnectError}</span>
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Connection Name</label>
+              <input
+                value={bcConnectionName}
+                onChange={(e) => setBcConnectionName(e.target.value)}
+                maxLength={100}
+                placeholder="e.g. My Business Central"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">A friendly label to identify this Business Central connection.</p>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-teal-50/60 border border-teal-200/60 flex items-start gap-2.5">
+              <Shield className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+              <div className="text-[11px] text-teal-900 leading-relaxed">
+                You will be redirected to Microsoft to sign in and grant access (<span className="font-mono text-[10px]">offline_access</span>, <span className="font-mono text-[10px]">https://api.businesscentral.dynamics.com/.default</span>).
+                Tokens are encrypted at rest with Fernet AES-128-CBC. Environment and company selection will occur after authorization.
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsBcConnectModalOpen(false)}
+                disabled={bcConnectMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                className="bg-teal-600 hover:bg-teal-700"
+                onClick={() => bcConnectMutation.mutate()}
+                isLoading={bcConnectMutation.isPending}
+                disabled={!bcConnectionName.trim()}
+                rightIcon={<ExternalLink className="w-3.5 h-3.5" />}
+              >
+                Authorize with Microsoft
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* Disconnect Confirmation Modal */}
       {booksOrganizationsIntegration && (
         <Modal
@@ -671,6 +817,15 @@ export const IntegrationsPage: React.FC = () => {
         >
           <ZohoBooksOrganizations integration={booksOrganizationsIntegration} />
         </Modal>
+      )}
+
+      {/* Business Central Company Selection Modal */}
+      {bcCompanyIntegration && (
+        <BusinessCentralCompanyModal
+          isOpen={!!bcCompanyIntegration}
+          onClose={() => setBcCompanyIntegration(null)}
+          integration={bcCompanyIntegration}
+        />
       )}
 
       {/* Disconnect Confirmation Modal */}
@@ -727,6 +882,38 @@ export const IntegrationsPage: React.FC = () => {
                   <span className="text-slate-500">Organization ID</span>
                   <span className="font-mono text-slate-800">{inspectIntegration.external_account_id || '—'}</span>
                 </div>
+                {inspectIntegration.provider === 'business_central' && (
+                  <>
+                    <div className="py-2.5 px-3 flex justify-between">
+                      <span className="text-slate-500">BC Environment</span>
+                      <span className="font-medium text-slate-900">
+                        {inspectIntegration.business_central_environment_name || 'Not selected'}
+                      </span>
+                    </div>
+                    <div className="py-2.5 px-3 flex justify-between">
+                      <span className="text-slate-500">BC Company</span>
+                      <span className="font-medium text-slate-900">
+                        {inspectIntegration.business_central_company_name || 'Not selected'}
+                      </span>
+                    </div>
+                    {inspectIntegration.business_central_company_id && (
+                      <div className="py-2.5 px-3 flex justify-between">
+                        <span className="text-slate-500">Company ID</span>
+                        <span className="font-mono text-[11px] text-slate-800">
+                          {inspectIntegration.business_central_company_id}
+                        </span>
+                      </div>
+                    )}
+                    {inspectIntegration.business_central_tenant_id && (
+                      <div className="py-2.5 px-3 flex justify-between">
+                        <span className="text-slate-500">Tenant ID</span>
+                        <span className="font-mono text-[11px] text-slate-800">
+                          {inspectIntegration.business_central_tenant_id}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
                 <div className="py-2.5 px-3 flex justify-between">
                   <span className="text-slate-500">Status</span>
                   <Badge variant={inspectIntegration.status}>{inspectIntegration.status}</Badge>

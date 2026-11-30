@@ -7,6 +7,11 @@ import type {
   OdooConnectRequest,
   OdooConnectResponse,
   BooksOrganization,
+  BusinessCentralConnectRequest,
+  BusinessCentralConnectResponse,
+  BusinessCentralEnvironment,
+  BusinessCentralEnvironmentsResponse,
+  BusinessCentralCompany,
 } from '@/types/integration'
 import type { BooksContactStats, BooksContactsResponse, BooksInvoiceStats, BooksTransactionsResponse, BooksTransactionStats, BooksPurchasesResponse } from '@/types/books'
 import type {
@@ -59,6 +64,43 @@ export const integrationsApi = {
 
   connectOdoo: async (data: OdooConnectRequest): Promise<OdooConnectResponse> => {
     const response = await apiClient.post<OdooConnectResponse>('/integrations/odoo/connect', data)
+    return response.data
+  },
+
+  // Business Central specific
+  initiateBusinessCentralConnect: async (data: BusinessCentralConnectRequest): Promise<BusinessCentralConnectResponse> => {
+    const response = await apiClient.post<BusinessCentralConnectResponse>('/integrations/business-central/connect', data)
+    return response.data
+  },
+
+  listBusinessCentralEnvironments: async (integrationId: string): Promise<BusinessCentralEnvironmentsResponse> => {
+    const response = await apiClient.get<BusinessCentralEnvironmentsResponse>(
+      `/integrations/business-central/${integrationId}/environments`
+    )
+    return response.data
+  },
+
+  listBusinessCentralCompanies: async (
+    integrationId: string,
+    environmentName: string
+  ): Promise<BusinessCentralCompany[]> => {
+    const response = await apiClient.get<BusinessCentralCompany[]>(
+      `/integrations/business-central/${integrationId}/companies`,
+      { params: { environment_name: environmentName } }
+    )
+    return response.data
+  },
+
+  selectBusinessCentralCompany: async (
+    integrationId: string,
+    companyId: string,
+    environmentName: string
+  ): Promise<BusinessCentralCompany> => {
+    const response = await apiClient.put<BusinessCentralCompany>(
+      `/integrations/business-central/${integrationId}/companies/${encodeURIComponent(companyId)}/select`,
+      null,
+      { params: { environment_name: environmentName } }
+    )
     return response.data
   },
 

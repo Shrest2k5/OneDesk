@@ -11,8 +11,10 @@ import { TableSkeleton } from '@/components/common/LoadingSkeleton'
 import { formatDate } from '@/lib/utils'
 
 export const OdooContactsPage: React.FC = () => {
-  const { getIntegrationForProduct, isLoading: integrationsLoading } = useIntegrations()
-  const integration = getIntegrationForProduct('erp')
+  const { integrations, isLoading: integrationsLoading } = useIntegrations()
+  const integration = integrations.find(item => (
+    item.provider === 'odoo' && item.product === 'erp' && item.status === 'active'
+  )) || null
   const integrationId = integration?.provider === 'odoo' ? integration.id : null
   const [page, setPage] = useState(1)
   const [kind, setKind] = useState('')
@@ -24,11 +26,13 @@ export const OdooContactsPage: React.FC = () => {
     queryKey: ['odoo-contacts', integrationId, page, kind, search, includeArchived],
     queryFn: () => integrationsApi.listOdooContacts(integrationId!, { page, per_page: 25, kind: kind || undefined, search: search || undefined, include_archived: includeArchived }),
     enabled: ready,
+    refetchInterval: query => query.state.data?.sync.status === 'in_progress' ? 3000 : false,
   })
   const stats = useQuery({
     queryKey: ['odoo-contact-stats', integrationId],
     queryFn: () => integrationsApi.odooContactStats(integrationId!),
     enabled: ready,
+    refetchInterval: () => contacts.data?.sync.status === 'in_progress' ? 3000 : false,
   })
   const refresh = useMutation({
     mutationFn: () => integrationsApi.refreshOdooContacts(integrationId!),
@@ -46,6 +50,7 @@ export const OdooContactsPage: React.FC = () => {
 
   return <div className="space-y-6">
     {refresh.isError && <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700">Synchronization failed: {(refresh.error as Error).message}</div>}
+    {response?.sync.error && <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700">Last synchronization failed: {response.sync.error}</div>}
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div><h2 className="text-xl font-bold text-slate-900">Odoo Partners</h2><p className="text-sm text-slate-500">Contacts, customers and vendors from the connected external Odoo instance.</p><p className="text-xs text-indigo-600 mt-1">{integration?.connection_name} · {response?.sync.status || 'never synced'}</p></div>
       <Button variant="primary" size="sm" onClick={() => refresh.mutate()} isLoading={refresh.isPending} leftIcon={<RefreshCw className="w-3.5 h-3.5" />}>Synchronize</Button>

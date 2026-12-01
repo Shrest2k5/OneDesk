@@ -1,11 +1,11 @@
 import React, { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react'
+import { RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react'
 import { Modal } from '@/components/common/Modal'
 import { Button } from '@/components/common/Button'
-import { Badge } from '@/components/common/Badge'
 import { syncApi } from '@/api/sync'
 import { useIntegrations } from '@/context/IntegrationContext'
+import { formatDate, formatDuration } from '@/lib/utils'
 import type { SyncResourceType, SyncHistory } from '@/types/sync'
 
 interface QuickSyncModalProps {
@@ -33,10 +33,24 @@ export const QuickSyncModal: React.FC<QuickSyncModalProps> = ({
   const [lastResult, setLastResult] = useState<SyncHistory | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
+  const resolvedIntegrationId = integrations.some((integration) => integration.id === selectedIntegrationId)
+    ? selectedIntegrationId
+    : activeIntegrationId && integrations.some((integration) => integration.id === activeIntegrationId)
+      ? activeIntegrationId
+      : integrations[0]?.id || ''
+  const selectedIntegration = integrations.find((integration) => integration.id === resolvedIntegrationId)
+  const isBusinessCentral = selectedIntegration?.provider === 'business_central'
+  const canStartSync = !!resolvedIntegrationId && (!isBusinessCentral || selectedIntegration?.status === 'active')
+  const resourceOptions: SyncResourceType[] = isBusinessCentral
+    ? ['customers', 'vendors', 'contacts', 'items']
+    : ['contacts', 'leads', 'deals', 'accounts']
+
+  const selectedResourceType = resourceOptions.includes(resourceType) ? resourceType : resourceOptions[0]
+
   const syncMutation = useMutation({
     mutationFn: () =>
-      syncApi.triggerSync(selectedIntegrationId, {
-        resource_type: resourceType,
+      syncApi.triggerSync(resolvedIntegrationId, {
+        resource_type: selectedResourceType,
         incremental,
         async_mode: asyncMode,
       }),
@@ -45,7 +59,7 @@ export const QuickSyncModal: React.FC<QuickSyncModalProps> = ({
       setErrorMessage(null)
       // Invalidate relevant caches
       queryClient.invalidateQueries({ queryKey: ['sync-history'] })
-      queryClient.invalidateQueries({ queryKey: [resourceType] })
+      queryClient.invalidateQueries({ queryKey: [selectedResourceType] })
     },
     onError: (err: any) => {
       setErrorMessage(err.message || 'Synchronization failed.')
@@ -72,7 +86,7 @@ export const QuickSyncModal: React.FC<QuickSyncModalProps> = ({
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1.5">Connected ERP Instance</label>
           <select
-            value={selectedIntegrationId}
+            value={resolvedIntegrationId}
             onChange={(e) => setSelectedIntegrationId(e.target.value)}
             disabled={syncMutation.isPending}
             className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -85,11 +99,17 @@ export const QuickSyncModal: React.FC<QuickSyncModalProps> = ({
           </select>
         </div>
 
+        {isBusinessCentral && selectedIntegration?.status !== 'active' && (
+          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            Select a Business Central environment and company before starting synchronization.
+          </p>
+        )}
+
         {/* Resource Type */}
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1.5">Resource Module</label>
           <div className="grid grid-cols-2 gap-2">
-            {(['contacts', 'leads', 'deals', 'accounts'] as SyncResourceType[]).map((res) => (
+            {resourceOptions.map((res) => (
               <button
                 key={res}
                 type="button"
@@ -141,17 +161,22 @@ export const QuickSyncModal: React.FC<QuickSyncModalProps> = ({
 
         {/* Results Banner */}
         {lastResult && (
-          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <div className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${lastResult.status === 'failed' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+            {lastResult.status === 'failed' ? <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" /> : <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />}
             <div>
               <div className="font-semibold">
                 {lastResult.status === 'completed'
                   ? 'Synchronization Complete'
-                  : 'Sync Dispatched to Background Worker'}
+                  : lastResult.status === 'failed' ? 'Synchronization Failed' : 'Sync Dispatched to Background Worker'}
               </div>
-              <div className="text-[11px] text-emerald-700 mt-0.5">
+              <div className="text-[11px] mt-0.5">
                 Processed <span className="font-bold">{lastResult.records_processed}</span> {resourceType} records.
               </div>
+              <div className="text-[11px]">
+                Inserted {lastResult.records_inserted}, updated {lastResult.records_updated}, failed {lastResult.records_failed}.
+              </div>
+              <div className="text-[11px]">Started {formatDate(lastResult.started_at)} · {formatDuration(lastResult.started_at, lastResult.completed_at)}</div>
+              {lastResult.error_message && <div className="text-[11px] text-rose-700">{lastResult.error_message}</div>}
             </div>
           </div>
         )}
@@ -177,6 +202,7 @@ export const QuickSyncModal: React.FC<QuickSyncModalProps> = ({
             size="sm"
             onClick={handleStartSync}
             isLoading={syncMutation.isPending}
+            disabled={!canStartSync}
             leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
           >
             {syncMutation.isPending ? 'Syncing...' : 'Start Sync'}

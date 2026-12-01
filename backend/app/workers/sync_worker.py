@@ -13,6 +13,13 @@ from app.services.books_transactions_service import BooksTransactionsService
 from app.services.books_purchases_service import BooksPurchasesService
 from app.integrations.business_central.client import BusinessCentralAPIError
 from app.integrations.business_central.exceptions import BusinessCentralTokenExpiredError
+from app.integrations.odoo.exceptions import (
+    OdooAuthenticationError,
+    OdooConnectionError,
+    OdooIntegrationError,
+    OdooPermissionError,
+    OdooUnsupportedError,
+)
 
 celery_logger = get_task_logger(__name__)
 
@@ -21,8 +28,33 @@ RESOURCE_TYPES_BY_PRODUCT = {
     # Books financial transactions use the dedicated Books transactions service;
     # the shared task supports the paginated resources implemented by the ERP adapter.
     "books": ("contacts", "invoices"),
-    "erp": ("contacts", "customers", "vendors", "items", "invoices", "bills", "credit_notes", "payments", "transactions"),
+    "erp": (
+        "contacts", "customers", "vendors", "items", "invoices", "bills",
+        "credit_notes", "payments", "transactions", "journal_entries", "bank_transactions",
+    ),
 }
+
+
+def is_retryable_sync_error(exc: Exception) -> bool:
+    if isinstance(exc, BusinessCentralAPIError):
+        return exc.status_code not in {400, 401, 403, 404}
+    if isinstance(exc, BusinessCentralTokenExpiredError):
+        return False
+    if isinstance(exc, (OdooAuthenticationError, OdooPermissionError, OdooUnsupportedError)):
+        return False
+    if isinstance(exc, OdooConnectionError):
+        # Odoo 500 responses commonly represent deterministic ORM errors
+        # (invalid fields, access rules, missing modules). Retry only transport
+        # and provider-throttling statuses; the structured diagnostic is logged
+        # by OdooClient for the operator to correct the request or permissions.
+        return exc.status_code in {408, 425, 429, 502, 503, 504}
+    if isinstance(exc, OdooIntegrationError):
+        return False
+    if isinstance(exc, ValueError) and any(
+        marker in str(exc).lower() for marker in ("not supported", "unsupported", "no synchronization resource")
+    ):
+        return False
+    return "not found" not in str(exc).lower() and "revoked" not in str(exc).lower()
 
 
 async def _create_sync_record(integration_id_str: str, resource_type: str) -> str:
@@ -36,6 +68,7 @@ async def _create_sync_record(integration_id_str: str, resource_type: str) -> st
                 raise ValueError(f"Integration with id {integration_id} not found.")
             if integration.status != "active":
                 raise ValueError(f"Integration {integration_id} is in status '{integration.status}', cannot sync.")
+            SyncService.validate_resource_type(integration, resource_type)
             execution = await SyncService(session).start_sync_record(integration_id, resource_type)
             return str(execution.id)
     finally:
@@ -66,6 +99,7 @@ async def _run_async_sync(
 
             if integration.status != "active":
                 raise ValueError(f"Integration {integration_id} is in status '{integration.status}', cannot sync.")
+            SyncService.validate_resource_type(integration, resource_type)
 
             sync_service = SyncService(session)
             sync_result = await sync_service.sync_resource(
@@ -119,12 +153,7 @@ def sync_resource_task(
     except Exception as exc:
         celery_logger.error(f"Error in sync_resource_task: {exc}")
         # Retry only for transient failures, don't retry if record not found
-        if isinstance(exc, BusinessCentralAPIError):
-            retryable = exc.status_code not in {400, 401, 403, 404}
-        elif isinstance(exc, BusinessCentralTokenExpiredError):
-            retryable = False
-        else:
-            retryable = "not found" not in str(exc).lower() and "revoked" not in str(exc).lower()
+        retryable = is_retryable_sync_error(exc)
         if retryable and self.request.retries < self.max_retries:
             if sync_id:
                 async def reset():
@@ -242,19 +271,21 @@ def sync_all_resources_task(
     """
     Celery task to synchronize all standard CRM resources for an integration.
     """
-    async def get_product() -> str:
+    async def get_connection() -> tuple[str, str]:
         async with async_session_factory() as session:
             integration = await IntegrationRepository(session).get_by_id(uuid.UUID(integration_id))
             if not integration:
                 raise ValueError(f"Integration with id {integration_id} not found.")
-            return integration.product
+            return integration.provider, integration.product
 
-    product = asyncio.run(get_product())
-    resources = RESOURCE_TYPES_BY_PRODUCT.get(product, ())
+    provider, product = asyncio.run(get_connection())
+    resources = SyncService.supported_resource_types(
+        Integration(provider=provider, product=product)
+    )
     if not resources:
-        raise ValueError(f"No synchronization resource mapping exists for product '{product}'.")
+        raise ValueError(f"No synchronization resource mapping exists for '{provider}:{product}'.")
     results = []
-    for res in resources:
+    for res in sorted(resources):
         res_summary = sync_resource_task.apply(args=[integration_id, res, incremental]).get()
         results.append(res_summary)
     return results

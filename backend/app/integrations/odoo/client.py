@@ -1,4 +1,5 @@
 import ipaddress
+import re
 import socket
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit, urlunsplit
@@ -6,7 +7,6 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from app.core.logging import logger
-from app.core.security import sanitize_data
 from app.integrations.odoo.exceptions import (
     OdooAuthenticationError,
     OdooConfigurationError,
@@ -28,6 +28,32 @@ class OdooClient:
         self.api_key = api_key.strip()
         self.database = database.strip() if database else None
         self.timeout = timeout
+
+    @staticmethod
+    def _diagnostic_text(value: Any, limit: int = 400) -> str:
+        """Return bounded provider text with credential-like values removed."""
+        text_value = str(value or "").replace("\r", " ").replace("\n", " ").strip()
+        text_value = re.sub(r"(?i)(authorization\s*:\s*bearer\s+|bearer\s+)[^\s,;]+", r"\1[REDACTED]", text_value)
+        text_value = re.sub(r"(?i)(api[_ -]?key\s*[:=]\s*)[^\s,;]+", r"\1[REDACTED]", text_value)
+        return text_value[:limit] + ("…" if len(text_value) > limit else "")
+
+    @classmethod
+    def _provider_error_details(cls, payload: Any, status_code: int) -> Dict[str, Any]:
+        """Extract only safe diagnostics from Odoo's structured error object."""
+        details: Dict[str, Any] = {"status_code": status_code}
+        if isinstance(payload, dict):
+            exception_name = payload.get("name") or payload.get("exception")
+            message = payload.get("message")
+            arguments = payload.get("arguments")
+            if not message and isinstance(arguments, list) and arguments:
+                message = arguments[0]
+            if exception_name:
+                details["exception"] = cls._diagnostic_text(exception_name)
+            if message:
+                details["message"] = cls._diagnostic_text(message)
+            if "api_key" in payload:
+                details["api_key"] = "[REDACTED]"
+        return details
 
     @staticmethod
     def _validate_instance_url(instance_url: str) -> str:
@@ -99,6 +125,23 @@ class OdooClient:
             raise OdooConnectionError(f"Odoo {model}/search_read returned an invalid response.", status_code=502)
         return result
 
+    async def fields_get(
+        self,
+        model: str,
+        allfields: Optional[List[str]] = None,
+        attributes: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Return the fields visible for a model in this Odoo database."""
+        payload: Dict[str, Any] = {}
+        if allfields is not None:
+            payload["allfields"] = allfields
+        if attributes is not None:
+            payload["attributes"] = attributes
+        result = await self._post(model, "fields_get", payload)
+        if not isinstance(result, dict) or not all(isinstance(name, str) for name in result):
+            raise OdooConnectionError(f"Odoo {model}/fields_get returned an invalid response.", status_code=502)
+        return result
+
     async def search_read_partners(
         self,
         domain: Optional[list] = None,
@@ -142,16 +185,26 @@ class OdooClient:
         try:
             data = response.json()
         except ValueError:
-            data = {"message": response.text[:500]}
-        safe_data = sanitize_data(data)
+            data = None
+        error_details = self._provider_error_details(data, response.status_code)
+        if response.status_code >= 400:
+            exception_name = error_details.get("exception", "unknown")
+            provider_message = error_details.get("message", "no structured message")
+            logger.error(
+                "Odoo JSON-2 request failed: status=%s endpoint=%s exception=%s message=%s",
+                response.status_code,
+                url,
+                exception_name,
+                provider_message,
+            )
         if 300 <= response.status_code < 400:
             raise OdooConnectionError("The Odoo instance redirected the JSON-2 request; redirects are not followed.", status_code=502)
         if response.status_code in (401, 403):
             if response.status_code == 403:
-                raise OdooPermissionError("The Odoo API key is valid but lacks permission for JSON-2 validation.", status_code=403, details=safe_data if isinstance(safe_data, dict) else {})
-            raise OdooAuthenticationError("The Odoo JSON-2 API key was rejected.", status_code=401, details=safe_data if isinstance(safe_data, dict) else {})
+                raise OdooPermissionError("The Odoo API key is valid but lacks permission for JSON-2 validation.", status_code=403, details=error_details)
+            raise OdooAuthenticationError("The Odoo JSON-2 API key was rejected.", status_code=401, details=error_details)
         if response.status_code == 404:
-            raise OdooUnsupportedError("The Odoo deployment did not expose the required External JSON-2 endpoint.", status_code=404, details=safe_data if isinstance(safe_data, dict) else {})
+            raise OdooUnsupportedError("The Odoo deployment did not expose the required External JSON-2 endpoint.", status_code=404, details=error_details)
         if response.status_code >= 400:
-            raise OdooConnectionError(f"Odoo JSON-2 returned HTTP {response.status_code}.", status_code=response.status_code, details=safe_data if isinstance(safe_data, dict) else {})
+            raise OdooConnectionError(f"Odoo JSON-2 returned HTTP {response.status_code}.", status_code=response.status_code, details=error_details)
         return data

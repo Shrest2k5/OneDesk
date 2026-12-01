@@ -18,6 +18,7 @@ from app.integrations.odoo.exceptions import (
 from app.integrations.odoo.integration import odoo_integration
 from app.models.integration import Integration
 from app.models.user import User
+from app.workers.sync_worker import is_retryable_sync_error
 
 
 class FakeAsyncClient:
@@ -54,6 +55,20 @@ async def test_odoo_client_uses_json2_bearer_auth_and_optional_database():
     assert kwargs["json"] == {}
 
 
+@pytest.mark.asyncio
+async def test_odoo_client_fields_get_uses_json2_model_method():
+    fake = FakeAsyncClient(response(200, {"id": {"type": "integer"}, "name": {"type": "char"}}))
+    with patch("app.integrations.odoo.client.httpx.AsyncClient", return_value=fake):
+        result = await OdooClient("https://odoo.example.com", "secret-api-key", "production").fields_get("res.partner")
+
+    assert set(result) == {"id", "name"}
+    url, kwargs = fake.request_args
+    assert url == "https://odoo.example.com/json/2/res.partner/fields_get"
+    assert kwargs["json"] == {}
+    assert kwargs["headers"]["Authorization"] == "bearer secret-api-key"
+    assert kwargs["headers"]["X-Odoo-Database"] == "production"
+
+
 @pytest.mark.parametrize("url", [
     "http://odoo.example.com",
     "https://localhost:8069",
@@ -86,6 +101,37 @@ async def test_odoo_client_maps_unreachable_instance():
     with patch("app.integrations.odoo.client.httpx.AsyncClient", return_value=fake):
         with pytest.raises(OdooConnectionError, match="could not be reached"):
             await OdooClient("https://odoo.example.com", "secret-api-key").get_user_context()
+
+
+@pytest.mark.asyncio
+async def test_odoo_client_preserves_safe_structured_500_diagnostic(caplog):
+    fake = FakeAsyncClient(response(500, {
+        "name": "odoo.exceptions.AccessError",
+        "message": "Cannot access field customer_rank with bearer super-secret-token",
+        "arguments": ["Cannot access field customer_rank"],
+        "context": {"authorization": "Bearer super-secret-token"},
+        "debug": "Traceback with secret-api-key and internal SQL details",
+    }))
+    with patch("app.integrations.odoo.client.httpx.AsyncClient", return_value=fake):
+        with pytest.raises(OdooConnectionError) as exc_info:
+            await OdooClient("https://odoo.example.com", "secret-api-key").search_read_partners(
+                fields=["id", "customer_rank"],
+            )
+
+    assert exc_info.value.details["exception"] == "odoo.exceptions.AccessError"
+    assert "customer_rank" in exc_info.value.details["message"]
+    assert "debug" not in exc_info.value.details
+    assert "secret" not in caplog.text.lower()
+    assert "authorization" not in caplog.text.lower()
+
+
+def test_odoo_structured_500_is_terminal_for_celery_retry_policy():
+    error = OdooConnectionError(
+        "Odoo JSON-2 returned HTTP 500.",
+        status_code=500,
+        details={"exception": "odoo.exceptions.AccessError", "message": "access denied"},
+    )
+    assert is_retryable_sync_error(error) is False
 
 
 @pytest.mark.asyncio

@@ -2,9 +2,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 import uuid
 
-import jwt
-
-from app.core.config import settings
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.base import BaseERPIntegration
@@ -41,8 +38,8 @@ class BusinessCentralIntegration(BaseERPIntegration):
         except (KeyError, ValueError, TypeError) as exc:
             raise BusinessCentralOAuthError("Invalid user identity in OAuth state.") from exc
         token_data = await self.oauth_client.exchange_code(code)
-        expires_in = int(token_data.get("expires_in", 3600))
-        tenant_id = self._tenant_id_from_token(token_data)
+        expires_in = self.oauth_client.validate_token_response(token_data)
+        tenant_id = await self.oauth_client.tenant_id_from_token(token_data)
         repository = IntegrationRepository(session)
         integration_id = state_data.get("integration_id")
         if integration_id:
@@ -81,21 +78,6 @@ class BusinessCentralIntegration(BaseERPIntegration):
         await session.commit()
         await session.refresh(integration)
         return integration
-
-    @staticmethod
-    def _tenant_id_from_token(token_data: Dict[str, Any]) -> Optional[str]:
-        configured = str(settings.BUSINESS_CENTRAL_TENANT_ID or "")
-        if configured and configured.lower() not in {"common", "organizations", "consumers"}:
-            return configured
-        id_token = token_data.get("id_token")
-        if not id_token:
-            return None
-        try:
-            claims = jwt.decode(id_token, options={"verify_signature": False})
-            tenant_id = claims.get("tid")
-            return str(tenant_id).strip() if tenant_id else None
-        except jwt.PyJWTError:
-            return None
 
     def client(self, integration: Integration, session: AsyncSession) -> BusinessCentralClient:
         return BusinessCentralClient(integration, session)

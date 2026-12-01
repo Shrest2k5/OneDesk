@@ -7,11 +7,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Clock,
-  Database,
   ArrowRight,
-  Layers,
-  ShieldCheck,
-  Check,
 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/common/Card'
 import { Button } from '@/components/common/Button'
@@ -20,7 +16,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { TableSkeleton } from '@/components/common/LoadingSkeleton'
 import { syncApi } from '@/api/sync'
 import { useIntegrations } from '@/context/IntegrationContext'
-import { formatDate, formatDuration, formatRelativeTime } from '@/lib/utils'
+import { formatDuration, formatRelativeTime } from '@/lib/utils'
 import type { SyncResourceType, SyncHistory } from '@/types/sync'
 
 export const SyncCenterPage: React.FC = () => {
@@ -36,6 +32,20 @@ export const SyncCenterPage: React.FC = () => {
   const [lastSyncResult, setLastSyncResult] = useState<SyncHistory | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
 
+  const resolvedIntegrationId = integrations.some((integration) => integration.id === selectedIntegrationId)
+    ? selectedIntegrationId
+    : activeIntegrationId && integrations.some((integration) => integration.id === activeIntegrationId)
+      ? activeIntegrationId
+      : integrations[0]?.id || ''
+  const selectedIntegration = integrations.find((integration) => integration.id === resolvedIntegrationId)
+  const isBusinessCentral = selectedIntegration?.provider === 'business_central'
+  const canStartSync = !!resolvedIntegrationId && (!isBusinessCentral || selectedIntegration?.status === 'active')
+  const resourceOptions: SyncResourceType[] = isBusinessCentral
+    ? ['customers', 'vendors', 'contacts', 'items']
+    : ['contacts', 'leads', 'deals', 'accounts']
+
+  const selectedResourceType = resourceOptions.includes(resourceType) ? resourceType : resourceOptions[0]
+
   // Fetch sync history for the selected integration
   const {
     data: history = [],
@@ -43,12 +53,12 @@ export const SyncCenterPage: React.FC = () => {
     isFetching: isHistoryFetching,
     refetch: refetchHistory,
   } = useQuery({
-    queryKey: ['sync-history', selectedIntegrationId],
-    queryFn: () => syncApi.getSyncHistory(selectedIntegrationId, 50),
-    enabled: !!selectedIntegrationId,
+    queryKey: ['sync-history', resolvedIntegrationId],
+    queryFn: () => syncApi.getSyncHistory(resolvedIntegrationId, 50),
+    enabled: !!resolvedIntegrationId,
     refetchInterval: (query) => {
       // If there are in_progress jobs, poll every 3 seconds
-      const hasInProgress = query.state.data?.some((h) => h.status === 'in_progress')
+      const hasInProgress = query.state.data?.some((h) => h.status === 'pending' || h.status === 'in_progress')
       return hasInProgress ? 3000 : false
     },
   })
@@ -56,8 +66,8 @@ export const SyncCenterPage: React.FC = () => {
   // Trigger sync mutation
   const syncMutation = useMutation({
     mutationFn: () =>
-      syncApi.triggerSync(selectedIntegrationId, {
-        resource_type: resourceType,
+      syncApi.triggerSync(resolvedIntegrationId, {
+        resource_type: selectedResourceType,
         incremental,
         async_mode: asyncMode,
       }),
@@ -65,7 +75,7 @@ export const SyncCenterPage: React.FC = () => {
       setLastSyncResult(data)
       setSyncError(null)
       queryClient.invalidateQueries({ queryKey: ['sync-history'] })
-      queryClient.invalidateQueries({ queryKey: [resourceType] })
+      queryClient.invalidateQueries({ queryKey: [selectedResourceType] })
     },
     onError: (err: any) => {
       setSyncError(err.message || 'Synchronization failed.')
@@ -116,7 +126,7 @@ export const SyncCenterPage: React.FC = () => {
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">ERP Instance</label>
                   <select
-                    value={selectedIntegrationId}
+                    value={resolvedIntegrationId}
                     onChange={(e) => setSelectedIntegrationId(e.target.value)}
                     disabled={syncMutation.isPending}
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -133,7 +143,7 @@ export const SyncCenterPage: React.FC = () => {
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">ERP Resource</label>
                   <div className="grid grid-cols-2 gap-2">
-                    {(['contacts', 'leads', 'deals', 'accounts'] as SyncResourceType[]).map((res) => (
+                    {resourceOptions.map((res) => (
                       <button
                         key={res}
                         type="button"
@@ -150,6 +160,12 @@ export const SyncCenterPage: React.FC = () => {
                     ))}
                   </div>
                 </div>
+
+                {isBusinessCentral && selectedIntegration?.status !== 'active' && (
+                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    Select a Business Central environment and company before starting synchronization.
+                  </p>
+                )}
 
                 {/* Strategy Options */}
                 <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-3">
@@ -194,7 +210,7 @@ export const SyncCenterPage: React.FC = () => {
                   size="md"
                   onClick={handleTriggerSync}
                   isLoading={syncMutation.isPending}
-                  disabled={!selectedIntegrationId}
+                  disabled={!canStartSync}
                   className="w-full"
                   leftIcon={<Play className="w-4 h-4 fill-current" />}
                 >
@@ -205,23 +221,34 @@ export const SyncCenterPage: React.FC = () => {
 
             {/* Execution Result Feedback Card */}
             {lastSyncResult && (
-              <Card className="border-emerald-200 bg-emerald-50/50">
+              <Card className={lastSyncResult.status === 'failed' ? 'border-rose-200 bg-rose-50/50' : 'border-emerald-200 bg-emerald-50/50'}>
                 <div className="flex items-start gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  {lastSyncResult.status === 'failed' ? (
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  )}
                   <div className="space-y-1 text-xs">
-                    <div className="font-bold text-emerald-950">
-                      {lastSyncResult.status === 'completed'
-                        ? 'Sync Completed Successfully'
-                        : 'Job Dispatched to Background Worker'}
+                    <div className={lastSyncResult.status === 'failed' ? 'font-bold text-rose-950' : 'font-bold text-emerald-950'}>
+                      {lastSyncResult.status === 'completed' ? 'Sync Completed Successfully' :
+                        lastSyncResult.status === 'failed' ? 'Synchronization Failed' : 'Job Dispatched to Background Worker'}
                     </div>
-                    <div className="text-emerald-800 text-[11px]">
+                    <div className={lastSyncResult.status === 'failed' ? 'text-rose-800 text-[11px]' : 'text-emerald-800 text-[11px]'}>
                       Records processed:{' '}
-                      <span className="font-bold text-emerald-900">{lastSyncResult.records_processed}</span>
+                      <span className="font-bold">{lastSyncResult.records_processed}</span>
                     </div>
-                    <div className="text-emerald-700 text-[11px]">
+                    <div className={lastSyncResult.status === 'failed' ? 'text-rose-700 text-[11px]' : 'text-emerald-700 text-[11px]'}>
+                      Inserted {lastSyncResult.records_inserted}, updated {lastSyncResult.records_updated}, failed {lastSyncResult.records_failed}.
+                    </div>
+                    <div className={lastSyncResult.status === 'failed' ? 'text-rose-700 text-[11px]' : 'text-emerald-700 text-[11px]'}>
                       Execution time: {formatDuration(lastSyncResult.started_at, lastSyncResult.completed_at)}
                     </div>
-                    <div className="pt-2">
+                    {lastSyncResult.error_message && (
+                      <div className="text-rose-700 text-[11px]" title={lastSyncResult.error_message}>
+                        {lastSyncResult.error_message}
+                      </div>
+                    )}
+                    {lastSyncResult.status !== 'failed' && !isBusinessCentral && <div className="pt-2">
                       <Link
                         to={`/crm/${lastSyncResult.resource_type}`}
                         className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:text-emerald-900 hover:underline"
@@ -229,7 +256,7 @@ export const SyncCenterPage: React.FC = () => {
                         <span>View {lastSyncResult.resource_type} table</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </Link>
-                    </div>
+                    </div>}
                   </div>
                 </div>
               </Card>
@@ -270,7 +297,7 @@ export const SyncCenterPage: React.FC = () => {
               </div>
 
               {isHistoryLoading ? (
-                <TableSkeleton rows={6} columns={5} />
+                <TableSkeleton rows={6} columns={7} />
               ) : history.length === 0 ? (
                 <div className="p-8">
                   <EmptyState
@@ -287,6 +314,7 @@ export const SyncCenterPage: React.FC = () => {
                         <th className="py-3 px-4">Resource</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4">Records Processed</th>
+                        <th className="py-3 px-4">Inserted / Updated / Failed</th>
                         <th className="py-3 px-4">Duration</th>
                         <th className="py-3 px-4">Started At</th>
                         <th className="py-3 px-4">Error / Notes</th>
@@ -304,6 +332,9 @@ export const SyncCenterPage: React.FC = () => {
                           </td>
                           <td className="py-3.5 px-4 font-mono font-medium text-slate-900">
                             {job.records_processed}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-[11px]">
+                            {job.records_inserted} / {job.records_updated} / {job.records_failed}
                           </td>
                           <td className="py-3.5 px-4 text-slate-500 font-mono text-[11px]">
                             {formatDuration(job.started_at, job.completed_at)}

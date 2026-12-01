@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 import uuid
@@ -13,7 +14,7 @@ from app.models.integration_record import IntegrationRecord
 from app.models.sync_history import SyncHistory
 from app.models.user import User
 from app.services.sync_service import SyncService
-from app.workers.sync_worker import RESOURCE_TYPES_BY_PRODUCT, sync_resource_task
+from app.workers.sync_worker import RESOURCE_TYPES_BY_PRODUCT, is_retryable_sync_error, sync_resource_task
 
 
 def raw_record(resource: str, record_id: str = "r1"):
@@ -133,3 +134,227 @@ async def test_failed_provider_sync_is_failed_not_successful(db_session):
 def test_business_central_worker_resources_and_task_registration():
     assert set(("customers", "vendors", "contacts", "items")).issubset(set(RESOURCE_TYPES_BY_PRODUCT["erp"]))
     assert sync_resource_task.name == "app.workers.sync_worker.sync_resource_task"
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected_retry"),
+    [(400, False), (401, False), (403, False), (404, False), (429, True), (500, True), (504, True)],
+)
+def test_business_central_worker_error_retry_policy(status_code, expected_retry):
+    assert is_retryable_sync_error(BusinessCentralAPIError("safe provider failure", status_code)) is expected_retry
+
+
+@pytest.mark.asyncio
+async def test_business_central_unsupported_resource_fails_before_history(db_session):
+    user = User(name="BC Validation", email=f"{uuid.uuid4()}@example.com", hashed_password="hashed")
+    db_session.add(user)
+    await db_session.commit()
+    integration = make_integration(user.id)
+    db_session.add(integration)
+    await db_session.commit()
+
+    with pytest.raises(ValueError, match="not supported"):
+        await SyncService(db_session).sync_resource(integration, "invoices", incremental=False)
+
+    histories = (await db_session.execute(select(SyncHistory).where(SyncHistory.integration_id == integration.id))).scalars().all()
+    assert histories == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_status", "api_status"),
+    [(403, 403), (404, 404), (429, 429), (500, 502), (504, 504)],
+)
+async def test_business_central_sync_provider_errors_are_mapped_safely(
+    client, db_session, provider_status, api_status,
+):
+    email = f"bc_api_{uuid.uuid4()}@example.com"
+    registration = await client.post(
+        "/api/v1/auth/register",
+        json={"name": "BC API", "email": email, "password": "Password123!"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    user = await db_session.get(User, uuid.UUID(registration.json()["id"]))
+    integration = make_integration(user.id)
+    db_session.add(integration)
+    await db_session.commit()
+
+    with patch(
+        "app.integrations.business_central.client.BusinessCentralClient.list_resource",
+        new_callable=AsyncMock,
+        side_effect=BusinessCentralAPIError("provider-internal-detail", provider_status),
+    ):
+        response = await client.post(
+            f"/api/v1/integrations/{integration.id}/sync",
+            json={"resource_type": "customers", "incremental": False},
+            headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+        )
+
+    assert response.status_code == api_status
+    assert "provider-internal-detail" not in response.text
+    history = (await db_session.execute(select(SyncHistory).where(SyncHistory.integration_id == integration.id))).scalar_one()
+    assert history.status == "failed"
+    assert history.successful_at is None
+
+
+@pytest.mark.asyncio
+async def test_business_central_invalid_resource_is_rejected_without_history(client, db_session):
+    email = f"bc_invalid_{uuid.uuid4()}@example.com"
+    registration = await client.post(
+        "/api/v1/auth/register",
+        json={"name": "BC Invalid", "email": email, "password": "Password123!"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    user = await db_session.get(User, uuid.UUID(registration.json()["id"]))
+    integration = make_integration(user.id)
+    db_session.add(integration)
+    await db_session.commit()
+
+    response = await client.post(
+        f"/api/v1/integrations/{integration.id}/sync",
+        json={"resource_type": "invoices", "incremental": False},
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert response.status_code == 400
+    assert "not supported" in response.json()["detail"]
+    histories = (await db_session.execute(select(SyncHistory).where(SyncHistory.integration_id == integration.id))).scalars().all()
+    assert histories == []
+
+
+@pytest.mark.asyncio
+async def test_business_central_async_sync_validates_before_dispatch(client, db_session):
+    email = f"bc_async_{uuid.uuid4()}@example.com"
+    registration = await client.post(
+        "/api/v1/auth/register",
+        json={"name": "BC Async", "email": email, "password": "Password123!"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    user = await db_session.get(User, uuid.UUID(registration.json()["id"]))
+    integration = make_integration(user.id)
+    db_session.add(integration)
+    await db_session.commit()
+
+    with patch("app.workers.sync_worker.sync_resource_task.delay") as dispatch:
+        response = await client.post(
+            f"/api/v1/integrations/{integration.id}/sync",
+            json={"resource_type": "invoices", "async_mode": True},
+            headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+        )
+    assert response.status_code == 400
+    dispatch.assert_not_called()
+
+
+def test_business_central_worker_rejects_unsupported_resource_without_retry():
+    error = ValueError("Resource 'invoices' is not supported for business_central erp.")
+    assert is_retryable_sync_error(error) is False
+    with patch(
+        "app.workers.sync_worker._create_sync_record",
+        new_callable=AsyncMock,
+        side_effect=error,
+    ):
+        with pytest.raises(ValueError, match="not supported"):
+            sync_resource_task.apply(
+                args=[str(uuid.uuid4()), "invoices", False],
+                throw=True,
+            ).get()
+
+
+@pytest.mark.asyncio
+async def test_incremental_watermark_uses_safe_overlap_window(db_session):
+    user = User(name="BC Watermark", email=f"{uuid.uuid4()}@example.com", hashed_password="hashed")
+    db_session.add(user)
+    await db_session.commit()
+    integration = make_integration(user.id)
+    db_session.add(integration)
+    await db_session.commit()
+
+    completed_at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    db_session.add(SyncHistory(
+        integration_id=integration.id,
+        resource_type="customers",
+        status="completed",
+        started_at=completed_at - timedelta(minutes=1),
+        completed_at=completed_at,
+        successful_at=completed_at,
+    ))
+    await db_session.commit()
+
+    with patch(
+        "app.integrations.business_central.client.BusinessCentralClient.list_resource",
+        new_callable=AsyncMock,
+        return_value=[],
+    ) as fetch:
+        result = await SyncService(db_session).sync_resource(integration, "customers", incremental=True)
+
+    assert result.status == "completed"
+    expected_watermark = (completed_at - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert fetch.await_args.args[3] == expected_watermark
+
+
+@pytest.mark.asyncio
+async def test_delayed_provider_update_is_revisited_without_duplicate_record(db_session):
+    user = User(name="BC Delayed", email=f"{uuid.uuid4()}@example.com", hashed_password="hashed")
+    db_session.add(user)
+    await db_session.commit()
+    integration = make_integration(user.id)
+    db_session.add(integration)
+    await db_session.commit()
+    delayed = raw_record("customers", "customer-1")
+
+    with patch(
+        "app.integrations.business_central.client.BusinessCentralClient.list_resource",
+        new_callable=AsyncMock,
+        side_effect=[[delayed], [delayed, raw_record("customers", "customer-2")]],
+    ) as fetch:
+        first = await SyncService(db_session).sync_resource(integration, "customers", incremental=False)
+        second = await SyncService(db_session).sync_resource(integration, "customers", incremental=True)
+
+    assert first.records_inserted == 1
+    assert second.records_inserted == 1
+    assert second.records_updated == 1
+    assert fetch.await_args_list[1].args[3] is not None
+    rows = (await db_session.execute(
+        select(IntegrationRecord).where(IntegrationRecord.integration_id == integration.id)
+    )).scalars().all()
+    assert {row.external_record_id for row in rows} == {"customer-1", "customer-2"}
+
+
+@pytest.mark.asyncio
+async def test_concurrent_same_resource_syncs_are_coalesced(db_session):
+    user = User(name="BC Concurrent", email=f"{uuid.uuid4()}@example.com", hashed_password="hashed")
+    db_session.add(user)
+    await db_session.commit()
+    integration = make_integration(user.id)
+    db_session.add(integration)
+    await db_session.commit()
+
+    async def delayed_fetch(**kwargs):
+        await asyncio.sleep(0.02)
+        return {"data": [BusinessCentralClient.normalize_record("customers", raw_record("customers"))], "info": {}}
+
+    with patch(
+        "app.integrations.business_central.integration.BusinessCentralIntegration.fetch_records",
+        new_callable=AsyncMock,
+        side_effect=delayed_fetch,
+    ) as fetch:
+        first, second = await asyncio.gather(
+            SyncService(db_session).sync_resource(integration, "customers", incremental=False),
+            SyncService(db_session).sync_resource(integration, "customers", incremental=False),
+        )
+
+    assert first.id == second.id
+    assert fetch.await_count == 1
+    histories = (await db_session.execute(
+        select(SyncHistory).where(SyncHistory.integration_id == integration.id)
+    )).scalars().all()
+    assert len(histories) == 1
+    assert histories[0].status == "completed"

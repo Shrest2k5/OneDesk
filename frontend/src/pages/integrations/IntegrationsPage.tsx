@@ -419,7 +419,14 @@ export const IntegrationsPage: React.FC = () => {
               <div className="mt-1 space-y-0.5 text-xs">
                 <div>
                   Organization:{' '}
-                  <span className="font-semibold">{healthStatusResult.data.organization_name || 'Zoho CRM'}</span>
+                  <span className="font-semibold">
+                    {healthStatusResult.data.organization_name ||
+                      (healthStatusResult.data.provider === 'odoo'
+                        ? 'Odoo'
+                        : healthStatusResult.data.provider === 'business_central'
+                          ? 'Business Central'
+                          : 'Zoho CRM')}
+                  </span>
                 </div>
                 <div>
                   Provider Domain:{' '}
@@ -514,37 +521,45 @@ export const IntegrationsPage: React.FC = () => {
             </div>
           </Card>
 
-          {/* Odoo Card (Coming Soon) */}
-          <Card className="flex flex-col justify-between opacity-80 bg-slate-50/50">
+          {/* Odoo Card */}
+          <Card className="flex flex-col justify-between border-purple-200 bg-gradient-to-b from-white to-purple-50/30">
             <div>
               <div className="flex items-center justify-between mb-4">
-                <div className="w-10 h-10 rounded-xl bg-purple-700 text-white flex items-center justify-center font-bold text-sm">
+                <div className="w-10 h-10 rounded-xl bg-purple-700 text-white flex items-center justify-center font-bold text-sm shadow-sm">
                   OD
                 </div>
-                <span className="text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-600">
-                  Coming Soon
-                </span>
+                <Badge variant="active">Available</Badge>
               </div>
               <h4 className="text-sm font-semibold text-slate-900">Odoo ERP</h4>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Planned external Odoo 20 connectivity through the supported JSON-2 API and API-key authentication,
-                providing access to partners, sales, and products.
+                External Odoo 20 connectivity through the supported JSON-2 API and API-key authentication,
+                providing access to partners, sales, and financial data.
               </p>
-              <div className="mt-4 pt-4 border-t border-slate-200/60 space-y-1.5 text-[11px] text-slate-500">
+              <div className="mt-4 pt-4 border-t border-slate-100 space-y-1.5 text-[11px] text-slate-600">
                 <div className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-purple-600" />
                   <span>Externally hosted Odoo 20 instances</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-purple-600" />
                   <span>Unified contact & partner pipeline</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-purple-600" />
+                  <span>API keys encrypted at rest</span>
                 </div>
               </div>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-slate-200/60">
-              <Button variant="outline" size="sm" disabled className="w-full">
-                Under Development
+            <div className="mt-6 pt-4 border-t border-slate-100">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => openOdooConnectDialog()}
+                className="w-full bg-purple-700 hover:bg-purple-800"
+                leftIcon={<Server className="w-3.5 h-3.5" />}
+              >
+                Connect Odoo
               </Button>
             </div>
           </Card>

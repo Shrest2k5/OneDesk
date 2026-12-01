@@ -115,12 +115,19 @@ def create_application() -> FastAPI:
     @application.exception_handler(OdooIntegrationError)
     async def odoo_integration_error_handler(request: Request, exc: OdooIntegrationError):
         logger.warning("Odoo integration error: %s", exc)
+        if isinstance(exc, OdooIntegrationError) and exc.status_code == 401:
+            public_message = "Odoo authentication failed. Check the API key and reconnect the instance."
+        elif isinstance(exc, OdooIntegrationError) and exc.status_code == 403:
+            public_message = "The Odoo API key does not have permission for this operation."
+        elif isinstance(exc, OdooIntegrationError) and exc.status_code and exc.status_code >= 500:
+            public_message = "Odoo synchronization failed while contacting the instance. Check the worker logs and retry."
+        else:
+            public_message = "Odoo synchronization could not be completed. Check the connection and retry."
         return JSONResponse(
             status_code=exc.status_code or status.HTTP_502_BAD_GATEWAY,
             content={
                 "error": "odoo_integration_error",
-                "message": str(exc),
-                "details": sanitize_data(exc.details),
+                "message": public_message,
             },
         )
 

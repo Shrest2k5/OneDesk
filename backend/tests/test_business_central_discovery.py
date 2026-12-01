@@ -176,3 +176,28 @@ async def test_successful_company_selection_and_multiple_companies(client: Async
     assert first.status == second.status == "active"
     assert first.business_central_company_id == "company-1"
     assert second.business_central_company_id == "company-2"
+
+
+@pytest.mark.asyncio
+async def test_pending_business_central_sync_route_returns_conflict(client: AsyncClient, db_session):
+    email = f"bc_pending_{uuid.uuid4().hex}@example.com"
+    await client.post("/api/v1/auth/register", json={"name": "BC", "email": email, "password": "Password123!"})
+    login = await client.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    user = (await db_session.execute(__import__("sqlalchemy").select(User).where(User.email == email))).scalar_one()
+    integration = Integration(
+        user_id=user.id, provider="business_central", product="erp", connection_name="Pending",
+        access_token="token", refresh_token="refresh", status="pending",
+        business_central_tenant_id="tenant",
+    )
+    db_session.add(integration)
+    await db_session.commit()
+
+    result = await client.post(
+        f"/api/v1/integrations/{integration.id}/sync",
+        json={"resource_type": "customers", "incremental": True},
+        headers=headers,
+    )
+
+    assert result.status_code == 409
+    assert "environment and company" in result.json()["detail"]

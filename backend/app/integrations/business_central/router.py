@@ -1,6 +1,7 @@
 from typing import Optional
 from urllib.parse import urlencode
 import uuid
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
@@ -19,6 +20,59 @@ from app.repositories.integration_repository import IntegrationRepository
 
 
 router = APIRouter(prefix="/integrations/business-central", tags=["Business Central Integration"])
+_SAFE_OAUTH_ERROR_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_AADSTS_ERROR_IDENTIFIER = re.compile(r"\b(AADSTS\d{1,32})\b", re.IGNORECASE)
+_OAUTH_ERROR_CATEGORY_EXISTING_SERVICE_PRINCIPAL = "Existing service principal / Enterprise Application"
+_OAUTH_ERROR_CATEGORY_BUSINESS_CENTRAL_SERVICE = "Business Central service not enabled or subscribed in the tenant"
+_OAUTH_ERROR_CATEGORY_APPLICATION_CONFIGURATION = "Application or permission configuration issue"
+_OAUTH_ERROR_CATEGORY_UNKNOWN = "Other / unknown"
+
+
+def _extract_aadsts_identifier(error_description: Optional[str]) -> Optional[str]:
+    if not error_description:
+        return None
+    match = _AADSTS_ERROR_IDENTIFIER.search(error_description)
+    return match.group(1).upper() if match else None
+
+
+def _classify_oauth_error_description(error_description: Optional[str]) -> str:
+    description = (error_description or "").casefold()
+
+    if any(
+        phrase in description
+        for phrase in (
+            "service principal",
+            "enterprise application",
+            "was not found in the directory",
+            "does not exist in the directory",
+            "not found in the tenant",
+        )
+    ):
+        return _OAUTH_ERROR_CATEGORY_EXISTING_SERVICE_PRINCIPAL
+
+    if (
+        "business central" in description
+        and any(phrase in description for phrase in ("not enabled", "not subscribed", "subscription", "service plan"))
+    ) or any(phrase in description for phrase in ("business central service", "financials subscription")):
+        return _OAUTH_ERROR_CATEGORY_BUSINESS_CENTRAL_SERVICE
+
+    if any(
+        phrase in description
+        for phrase in (
+            "invalid client",
+            "invalid_client",
+            "unauthorized_client",
+            "permission",
+            "consent",
+            "redirect uri",
+            "reply url",
+            "client secret",
+            "application configuration",
+        )
+    ):
+        return _OAUTH_ERROR_CATEGORY_APPLICATION_CONFIGURATION
+
+    return _OAUTH_ERROR_CATEGORY_UNKNOWN
 
 
 class BusinessCentralConnectRequest(BaseModel):
@@ -70,6 +124,8 @@ async def handle_business_central_callback(
     code: Optional[str] = Query(None),
     state: Optional[str] = Query(None),
     error: Optional[str] = Query(None),
+    error_description: Optional[str] = Query(None),
+    error_code: Optional[str] = Query(None),
     session: AsyncSession = Depends(get_db),
 ):
     def frontend_redirect(callback_status: str, integration_id: Optional[uuid.UUID] = None) -> RedirectResponse:
@@ -80,7 +136,33 @@ async def handle_business_central_callback(
         return RedirectResponse(url=location, status_code=status.HTTP_303_SEE_OTHER)
 
     if error or not code or not state:
-        logger.warning("Business Central OAuth callback was denied or missing required parameters")
+        safe_error = (
+            error
+            if error and _SAFE_OAUTH_ERROR_IDENTIFIER.fullmatch(error)
+            else None
+        )
+        aadsts_identifier = _extract_aadsts_identifier(error_description)
+        error_category = _classify_oauth_error_description(error_description)
+        log_message = (
+            "Business Central OAuth callback was denied or missing required parameters "
+            "has_code=%s has_state=%s has_error=%s has_error_description=%s has_error_code=%s "
+            "oauth_error_category=%s"
+        )
+        log_args = [
+            bool(code),
+            bool(state),
+            bool(error),
+            bool(error_description),
+            bool(error_code),
+            error_category,
+        ]
+        if safe_error:
+            log_message += " oauth_error=%s"
+            log_args.append(safe_error)
+        if aadsts_identifier:
+            log_message += " aadsts_error_id=%s"
+            log_args.append(aadsts_identifier)
+        logger.warning(log_message, *log_args)
         return frontend_redirect("error")
     try:
         integration = await business_central_integration.handle_oauth_callback(code, state, session)

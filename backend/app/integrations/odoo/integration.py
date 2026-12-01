@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import logger
 from app.integrations.base import BaseERPIntegration
 from app.integrations.odoo.client import OdooClient
-from app.integrations.odoo.exceptions import OdooConfigurationError, OdooIntegrationError
+from app.integrations.odoo.exceptions import OdooConfigurationError, OdooIntegrationError, OdooUnsupportedError
 from app.integrations.registry import integration_registry
 from app.models.integration import Integration
 from app.repositories.integration_repository import IntegrationRepository
@@ -16,6 +16,14 @@ from app.repositories.integration_repository import IntegrationRepository
 
 class OdooIntegration(BaseERPIntegration):
     """External Odoo 20 JSON-2 connection lifecycle and data extraction."""
+
+    PARTNER_FIELDS = (
+        "id", "name", "display_name", "active", "is_company", "type", "parent_id",
+        "commercial_partner_id", "email", "phone", "mobile", "street", "street2",
+        "city", "zip", "state_id", "country_id", "customer_rank", "supplier_rank",
+        "company_type", "comment", "create_date", "write_date",
+    )
+    REQUIRED_PARTNER_FIELDS = frozenset({"customer_rank", "supplier_rank"})
 
     @property
     def provider_name(self) -> str:
@@ -137,20 +145,42 @@ class OdooIntegration(BaseERPIntegration):
 
         # 1. Partner Master Data (Contacts, Customers, Vendors)
         if resource_type in {"contacts", "customers", "vendors"}:
+            sync_context = kwargs.get("sync_context")
+            if not isinstance(sync_context, dict):
+                sync_context = {}
+            partner_fields = sync_context.get("odoo_partner_fields")
+            if partner_fields is None:
+                field_definitions = await client.fields_get("res.partner")
+                supported_fields = set(field_definitions)
+                # Odoo's id is a universally readable record identifier even
+                # when it is not listed as a normal model field.
+                supported_fields.add("id")
+                missing_required = sorted(self.REQUIRED_PARTNER_FIELDS - supported_fields)
+                if "name" not in supported_fields and "display_name" not in supported_fields:
+                    missing_required.append("name or display_name")
+                if missing_required:
+                    raise OdooUnsupportedError(
+                        "The connected Odoo res.partner schema is missing required fields: "
+                        + ", ".join(missing_required) + ".",
+                        status_code=502,
+                    )
+                partner_fields = [field for field in self.PARTNER_FIELDS if field in supported_fields]
+                sync_context["odoo_partner_fields"] = partner_fields
+                sync_context["odoo_partner_supported_fields"] = sorted(supported_fields)
+                logger.info(
+                    "Odoo res.partner schema discovered: requested=%s optional_omitted=%s",
+                    partner_fields,
+                    [field for field in self.PARTNER_FIELDS if field not in partner_fields],
+                )
+
             domain = []
             if resource_type == "customers":
                 domain = [["customer_rank", ">", 0]]
             elif resource_type == "vendors":
                 domain = [["supplier_rank", ">", 0]]
-            if since_str:
+            if since_str and "write_date" in partner_fields:
                 domain.append(["write_date", ">=", since_str])
-            fields = [
-                "id", "name", "display_name", "active", "is_company", "type", "parent_id",
-                "commercial_partner_id", "email", "phone", "mobile", "street", "street2",
-                "city", "zip", "state_id", "country_id", "customer_rank", "supplier_rank",
-                "company_type", "comment", "create_date", "write_date",
-            ]
-            items = await client.search_read_partners(domain, offset, per_page, fields)
+            items = await client.search_read_partners(domain, offset, per_page, partner_fields)
             normalized = [self.normalize_partner(item) for item in items]
             return {"data": normalized, "info": {"more_records": len(items) == per_page}}
 

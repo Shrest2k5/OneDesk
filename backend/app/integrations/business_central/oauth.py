@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 import threading
 from typing import Any, Dict, Optional
 import urllib.parse
@@ -141,13 +142,14 @@ class BusinessCentralOAuthClient:
             result = response.json()
         except Exception:
             result = {}
-        if response.status_code != 200 or not result.get("access_token"):
-            error_code = result.get("error", f"HTTP {response.status_code}")
+        if response.status_code != 200 or not isinstance(result, dict) or not result.get("access_token"):
+            error_code = result.get("error", f"HTTP {response.status_code}") if isinstance(result, dict) else f"HTTP {response.status_code}"
             raise BusinessCentralOAuthError(
                 f"Business Central authorization failed: {error_code}",
                 status_code=response.status_code,
                 details=sanitize_data(result),
             )
+        self.validate_token_response(result)
         return result
 
     async def refresh_token(self, refresh_token: str) -> Dict[str, Any]:
@@ -171,8 +173,8 @@ class BusinessCentralOAuthClient:
             result = response.json()
         except Exception:
             result = {}
-        if response.status_code != 200 or not result.get("access_token"):
-            error_code = result.get("error", f"HTTP {response.status_code}")
+        if response.status_code != 200 or not isinstance(result, dict) or not result.get("access_token"):
+            error_code = result.get("error", f"HTTP {response.status_code}") if isinstance(result, dict) else f"HTTP {response.status_code}"
             if error_code in {"invalid_grant", "invalid_client", "interaction_required", "consent_required"}:
                 raise BusinessCentralOAuthError(
                     "Business Central refresh token is invalid or revoked.",
@@ -184,4 +186,91 @@ class BusinessCentralOAuthClient:
                 status_code=response.status_code,
                 details=sanitize_data(result),
             )
+        self.validate_token_response(result)
         return result
+
+    @staticmethod
+    def _validated_expires_in(token_data: Dict[str, Any]) -> int:
+        value = token_data.get("expires_in")
+        if isinstance(value, bool) or value is None:
+            raise BusinessCentralOAuthError("Business Central token response has an invalid expires_in value.")
+        try:
+            expires_in = int(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise BusinessCentralOAuthError("Business Central token response has an invalid expires_in value.") from exc
+        if expires_in <= 0 or str(value).strip() != str(expires_in):
+            raise BusinessCentralOAuthError("Business Central token response has an invalid expires_in value.")
+        return expires_in
+
+    @classmethod
+    def validate_token_response(cls, token_data: Any) -> int:
+        """Validate the minimum OAuth token shape without logging token contents."""
+        if not isinstance(token_data, dict) or not isinstance(token_data.get("access_token"), str):
+            raise BusinessCentralOAuthError("Business Central token response is malformed.")
+        if not token_data["access_token"].strip():
+            raise BusinessCentralOAuthError("Business Central token response is missing an access token.")
+        return cls._validated_expires_in(token_data)
+
+    async def tenant_id_from_token(self, token_data: Dict[str, Any]) -> Optional[str]:
+        """Return a tenant only after validating the Entra ID token signature and issuer."""
+        configured = str(self.tenant_id or "").strip()
+        if configured and configured.lower() not in {"common", "organizations", "consumers"}:
+            expected_tenant = configured
+        else:
+            id_token = token_data.get("id_token")
+            if not isinstance(id_token, str) or not id_token:
+                return None
+            try:
+                unverified = jwt.decode(id_token, options={"verify_signature": False})
+            except jwt.PyJWTError as exc:
+                raise BusinessCentralOAuthError("Business Central ID token is malformed.") from exc
+            expected_tenant = str(unverified.get("tid") or "").strip()
+            if not expected_tenant:
+                raise BusinessCentralOAuthError("Business Central ID token has no tenant identity.")
+
+        id_token = token_data.get("id_token")
+        if not isinstance(id_token, str) or not id_token:
+            return expected_tenant if configured and configured.lower() not in {"common", "organizations", "consumers"} else None
+
+        claims = await self._verify_id_token(id_token, expected_tenant)
+        tenant_id = str(claims.get("tid") or "").strip()
+        if tenant_id != expected_tenant:
+            raise BusinessCentralOAuthError("Business Central ID token tenant does not match the configured authority.")
+        return tenant_id
+
+    async def _verify_id_token(self, id_token: str, expected_tenant: str) -> Dict[str, Any]:
+        expected_issuer = f"{self.authority_url}/{expected_tenant}/v2.0"
+        try:
+            unverified_header = jwt.get_unverified_header(id_token)
+            if unverified_header.get("alg") != "RS256" or not unverified_header.get("kid"):
+                raise BusinessCentralOAuthError("Business Central ID token uses an unsupported signing key.")
+            discovery_url = f"{self.authority_url}/{expected_tenant}/v2.0/.well-known/openid-configuration"
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                discovery_response = await client.get(discovery_url)
+                discovery_response.raise_for_status()
+                discovery = discovery_response.json()
+                jwks_uri = discovery.get("jwks_uri")
+                if not isinstance(jwks_uri, str) or urllib.parse.urlparse(jwks_uri).netloc.lower() != urllib.parse.urlparse(self.authority_url).netloc.lower():
+                    raise BusinessCentralOAuthError("Business Central ID token key issuer is not trusted.")
+                keys_response = await client.get(jwks_uri)
+                keys_response.raise_for_status()
+                keys_payload = keys_response.json()
+                keys = keys_payload.get("keys", []) if isinstance(keys_payload, dict) else []
+                if not isinstance(keys, list):
+                    raise BusinessCentralOAuthError("Business Central ID token signing keys are malformed.")
+            jwk = next((key for key in keys if key.get("kid") == unverified_header["kid"]), None)
+            if not jwk:
+                raise BusinessCentralOAuthError("Business Central ID token signing key was not found.")
+            key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(jwk))
+            return jwt.decode(
+                id_token,
+                key=key,
+                algorithms=["RS256"],
+                audience=self.client_id,
+                issuer=expected_issuer,
+                options={"require": ["exp", "iss", "tid"]},
+            )
+        except BusinessCentralOAuthError:
+            raise
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, jwt.PyJWTError) as exc:
+            raise BusinessCentralOAuthError("Business Central ID token validation failed.") from exc

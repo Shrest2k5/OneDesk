@@ -1,6 +1,13 @@
 export type SyncStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
 
-export type SyncResourceType = 'contacts' | 'leads' | 'deals' | 'accounts'
+export type SyncResourceType =
+  | 'contacts'
+  | 'leads'
+  | 'deals'
+  | 'accounts'
+  | 'customers'
+  | 'vendors'
+  | 'items'
 
 export interface SyncRequest {
   resource_type: SyncResourceType
@@ -14,6 +21,9 @@ export interface SyncHistory {
   resource_type: string
   status: SyncStatus
   records_processed: number
+  records_inserted: number
+  records_updated: number
+  records_failed: number
   started_at: string
   completed_at?: string | null
   error_message?: string | null

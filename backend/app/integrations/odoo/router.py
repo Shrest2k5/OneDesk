@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional
 import uuid
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -127,10 +127,17 @@ async def refresh_odoo_contacts(
     if async_mode:
         from app.workers.sync_worker import sync_resource_task
         job = await sync.start_sync_record(integration.id, "contacts")
-        task = sync_resource_task.delay(
-            integration_id=str(integration.id), resource_type="contacts", incremental=False,
-            sync_id=str(job.id), per_page=per_page,
-        )
+        try:
+            task = sync_resource_task.delay(
+                integration_id=str(integration.id), resource_type="contacts", incremental=False,
+                sync_id=str(job.id), per_page=per_page,
+            )
+        except Exception as exc:
+            await sync.fail_sync_record(job.id, "Unable to queue Odoo partner synchronization. Retry shortly.")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to queue Odoo partner synchronization. Retry shortly.",
+            ) from exc
         return {"status": "queued", "task_id": task.id, "sync_id": str(job.id)}
     job = await sync.sync_resource(integration, "contacts", incremental=False, per_page=per_page)
     return {"status": job.status, "sync_id": str(job.id), "records_processed": job.records_processed}

@@ -1,13 +1,14 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 import uuid
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.models.user import User
 from app.services.integration_service import IntegrationService
+from app.integrations.business_central.client import BusinessCentralAPIError
 
 router = APIRouter(prefix="/integrations", tags=["Integration Management"])
 
@@ -128,8 +129,22 @@ async def trigger_sync(
     int_service = IntegrationService(session)
     integration = await int_service.get_user_integration(current_user.id, integration_id)
 
+    if integration.provider == "business_central" and (
+        integration.status != "active"
+        or not integration.business_central_environment_name
+        or not integration.business_central_company_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Select a Business Central environment and company before synchronization.",
+        )
+
     from app.services.sync_service import SyncService
     sync_service = SyncService(session)
+    try:
+        sync_service.validate_resource_type(integration, request.resource_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     if request.async_mode:
         from app.workers.sync_worker import sync_resource_task
@@ -144,13 +159,33 @@ async def trigger_sync(
         return sync_job
 
     # Synchronous inline execution
-    sync_job = await sync_service.sync_resource(
-        integration=integration,
-        resource_type=request.resource_type,
-        incremental=request.incremental,
-        per_page=request.per_page,
-    )
+    try:
+        sync_job = await sync_service.sync_resource(
+            integration=integration,
+            resource_type=request.resource_type,
+            incremental=request.incremental,
+            per_page=request.per_page,
+        )
+    except BusinessCentralAPIError as exc:
+        raise _business_central_sync_error(exc) from exc
     return sync_job
+
+
+def _business_central_sync_error(exc: BusinessCentralAPIError) -> HTTPException:
+    """Map provider failures to stable, non-sensitive API responses."""
+    if exc.status_code == 401:
+        return HTTPException(status_code=401, detail="Business Central authentication failed. Reauthorize the connection.")
+    if exc.status_code == 403:
+        return HTTPException(status_code=403, detail="Business Central denied access to this resource.")
+    if exc.status_code == 404:
+        return HTTPException(status_code=404, detail="The requested Business Central resource was not found.")
+    if exc.status_code == 429:
+        return HTTPException(status_code=429, detail="Business Central is rate limiting requests. Retry shortly.")
+    if exc.status_code in {408, 504}:
+        return HTTPException(status_code=504, detail="Business Central did not respond in time. Retry shortly.")
+    if exc.status_code >= 500:
+        return HTTPException(status_code=502, detail="Business Central is temporarily unavailable. Retry shortly.")
+    return HTTPException(status_code=502, detail="Business Central synchronization failed. Retry shortly.")
 
 
 @router.get(

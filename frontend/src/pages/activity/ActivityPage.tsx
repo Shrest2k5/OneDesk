@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { History, RefreshCw, Filter, Search, CheckCircle2, AlertCircle, Clock, Calendar, Database } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/common/Card'
@@ -12,16 +12,36 @@ import { useIntegrations } from '@/context/IntegrationContext'
 import { formatDate, formatDuration, formatRelativeTime } from '@/lib/utils'
 import type { SyncHistory, SyncStatus } from '@/types/sync'
 
-export const ActivityPage: React.FC = () => {
+interface ActivityPageProps {
+  businessCentralOnly?: boolean
+}
+
+export const ActivityPage: React.FC<ActivityPageProps> = ({ businessCentralOnly = false }) => {
   const { integrations, activeIntegrationId, hasActiveConnection } = useIntegrations()
 
+  const visibleIntegrations = useMemo(() => businessCentralOnly
+    ? integrations.filter(item => item.provider === 'business_central' && item.product === 'erp')
+    : integrations, [businessCentralOnly, integrations])
+  const preferredIntegrationId = visibleIntegrations.find(item => item.id === activeIntegrationId)?.id
+    || visibleIntegrations.find(item => item.status === 'active')?.id
+    || visibleIntegrations[0]?.id
+  const hasVisibleActiveConnection = businessCentralOnly
+    ? visibleIntegrations.some(item => item.status === 'active')
+    : hasActiveConnection
+
   const [selectedIntegrationId, setSelectedIntegrationId] = useState<string>(
-    activeIntegrationId || integrations[0]?.id || ''
+    preferredIntegrationId || ''
   )
   const [filterResource, setFilterResource] = useState<string>('all')
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedJob, setSelectedJob] = useState<SyncHistory | null>(null)
+
+  useEffect(() => {
+    if (preferredIntegrationId && !visibleIntegrations.some(item => item.id === selectedIntegrationId)) {
+      setSelectedIntegrationId(preferredIntegrationId)
+    }
+  }, [preferredIntegrationId, selectedIntegrationId, visibleIntegrations])
 
   const {
     data: history = [],
@@ -53,7 +73,7 @@ export const ActivityPage: React.FC = () => {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">Integration Activity & Sync Logs</h2>
+          <h2 className="text-xl font-bold text-slate-900 tracking-tight">{businessCentralOnly ? 'Business Central Sync History' : 'Integration Activity & Sync Logs'}</h2>
           <p className="text-xs text-slate-500 mt-1">
             Real-time audit log of synchronization runs, record counts, and failure diagnostics.
           </p>
@@ -86,7 +106,7 @@ export const ActivityPage: React.FC = () => {
             </div>
 
             {/* Target Integration Filter */}
-            {integrations.length > 1 && (
+            {visibleIntegrations.length > 1 && (
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-slate-500 font-medium">ERP:</span>
                 <select
@@ -94,7 +114,7 @@ export const ActivityPage: React.FC = () => {
                   onChange={(e) => setSelectedIntegrationId(e.target.value)}
                   className="bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  {integrations.map((i) => (
+                  {visibleIntegrations.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.connection_name}
                     </option>
@@ -113,9 +133,8 @@ export const ActivityPage: React.FC = () => {
               >
                 <option value="all">All Modules</option>
                 <option value="contacts">Contacts</option>
-                <option value="leads">Leads</option>
-                <option value="deals">Deals</option>
-                <option value="accounts">Accounts</option>
+                {!businessCentralOnly && <><option value="leads">Leads</option><option value="deals">Deals</option><option value="accounts">Accounts</option></>}
+                {businessCentralOnly && <><option value="customers">Customers</option><option value="vendors">Vendors</option><option value="items">Items</option><option value="sales_invoices">Sales Invoices</option><option value="vendor_bills">Vendor Bills</option><option value="credit_notes">Credit Notes</option><option value="payments">Payments</option><option value="transactions">Transactions</option></>}
               </select>
             </div>
 
@@ -141,7 +160,7 @@ export const ActivityPage: React.FC = () => {
         </div>
 
         {/* Content Table / Skeletons / Empty */}
-        {!hasActiveConnection ? (
+        {!hasVisibleActiveConnection ? (
           <div className="p-8">
             <EmptyState
               icon={History}

@@ -1,12 +1,14 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import cast, func, String, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.models.user import User
+from app.models.integration_record import IntegrationRecord
 from app.services.integration_service import IntegrationService
 from app.integrations.business_central.client import BusinessCentralAPIError
 
@@ -108,6 +110,92 @@ class SyncHistoryResponse(BaseModel):
     error_message: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BusinessCentralRecordResponse(BaseModel):
+    id: uuid.UUID
+    external_record_id: str
+    external_organization_id: str
+    resource_type: str
+    raw_data: Dict[str, Any]
+    source_created_at: Optional[datetime] = None
+    source_modified_at: Optional[datetime] = None
+    last_synced_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BusinessCentralRecordsResponse(BaseModel):
+    data: List[BusinessCentralRecordResponse]
+    pagination: Dict[str, Any]
+
+
+@router.get(
+    "/{integration_id}/records",
+    response_model=BusinessCentralRecordsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List synchronized Business Central records",
+)
+async def list_business_central_records(
+    integration_id: uuid.UUID,
+    resource_type: str = "contacts",
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=25, ge=1, le=100),
+    search: Optional[str] = None,
+    subtype: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """Return persisted records for the selected Business Central company only."""
+    integration = await IntegrationService(session).get_user_integration(current_user.id, integration_id)
+    if integration.provider != "business_central" or integration.product != "erp":
+        raise HTTPException(status_code=400, detail="This is not a Business Central integration.")
+    if resource_type not in {
+        "customers", "vendors", "contacts", "items", "sales_invoices", "vendor_bills",
+        "credit_notes", "payments", "transactions",
+    }:
+        raise HTTPException(status_code=400, detail="Unsupported Business Central resource.")
+    subtype_options = {
+        "credit_notes": {"sales", "purchase"},
+        "payments": {"customer", "vendor"},
+    }
+    if subtype is not None and subtype not in subtype_options.get(resource_type, set()):
+        raise HTTPException(status_code=400, detail="Unsupported subtype for this Business Central resource.")
+    if not integration.business_central_company_id:
+        raise HTTPException(status_code=409, detail="Select a Business Central company before viewing synchronized data.")
+
+    page = max(page, 1)
+    query = select(IntegrationRecord).where(
+        IntegrationRecord.user_id == current_user.id,
+        IntegrationRecord.integration_id == integration.id,
+        IntegrationRecord.provider == "business_central",
+        IntegrationRecord.product == "erp",
+        IntegrationRecord.resource_type == resource_type,
+        IntegrationRecord.external_organization_id == integration.business_central_company_id,
+    )
+    if search and search.strip():
+        query = query.where(cast(IntegrationRecord.raw_data, String).ilike(f"%{search.strip()}%"))
+    if subtype:
+        subtype_field = "credit_note_type" if resource_type == "credit_notes" else "payment_type"
+        query = query.where(IntegrationRecord.raw_data[subtype_field].as_string() == subtype)
+
+    total = await session.scalar(select(func.count()).select_from(query.subquery()))
+    result = await session.execute(
+        query.order_by(IntegrationRecord.last_synced_at.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+    )
+    records = list(result.scalars().all())
+    return {
+        "data": records,
+        "pagination": {
+            "page": page,
+            "per_page": per_page,
+            "count": len(records),
+            "total": int(total or 0),
+            "more_records": page * per_page < int(total or 0),
+        },
+    }
 
 
 @router.post(

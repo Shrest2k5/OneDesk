@@ -17,6 +17,7 @@ import {
   FileText,
   Receipt,
   ArrowLeftRight,
+  Package,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/AuthContext'
@@ -47,6 +48,18 @@ const odooNav: NavItem[] = [
   { name: 'Credit Notes', to: '/odoo/credit-notes', icon: Receipt },
   { name: 'Payments', to: '/odoo/payments', icon: WalletCards },
   { name: 'Transactions', to: '/odoo/transactions', icon: ArrowLeftRight },
+]
+const businessCentralNav: NavItem[] = [
+  { name: 'Customers', to: '/business-central/customers', icon: Users },
+  { name: 'Vendors', to: '/business-central/vendors', icon: Building2 },
+  { name: 'Contacts', to: '/business-central/contacts', icon: Users },
+  { name: 'Items', to: '/business-central/items', icon: Package },
+  { name: 'Sales Invoices', to: '/business-central/invoices', icon: BadgeDollarSign },
+  { name: 'Vendor Bills', to: '/business-central/bills', icon: FileText },
+  { name: 'Credit Notes', to: '/business-central/credit-notes', icon: Receipt },
+  { name: 'Payments', to: '/business-central/payments', icon: WalletCards },
+  { name: 'Transactions', to: '/business-central/transactions', icon: ArrowLeftRight },
+  { name: 'Sync History', to: '/business-central/sync-history', icon: History },
 ]
 
 const opsNav: NavItem[] = [
@@ -108,6 +121,13 @@ export const Sidebar: React.FC = () => {
           <div className="px-2.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase mb-2 flex items-center justify-between"><span>Odoo Workspace</span><span className="text-[9px] bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded font-mono font-medium">JSON-2</span></div>
           <nav className="space-y-0.5">
             {odooNav.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => cn('flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors', isActive ? 'bg-indigo-50/70 text-indigo-700 font-semibold' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50')}><item.icon className="w-4 h-4 text-slate-400" /><span>{item.name}</span></NavLink>)}
+          </nav>
+        </div>
+
+        <div>
+          <div className="px-2.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase mb-2 flex items-center justify-between"><span>Business Central</span><span className="text-[9px] bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded font-mono font-medium">ERP</span></div>
+          <nav className="space-y-0.5">
+            {businessCentralNav.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => cn('flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors', isActive ? 'bg-indigo-50/70 text-indigo-700 font-semibold' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50')}><item.icon className="w-4 h-4 text-slate-400" /><span>{item.name}</span></NavLink>)}
           </nav>
         </div>
 

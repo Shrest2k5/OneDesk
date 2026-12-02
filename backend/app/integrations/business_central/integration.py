@@ -116,7 +116,7 @@ class BusinessCentralIntegration(BaseERPIntegration):
         if not environment_name or not company_id:
             raise ValueError("Business Central environment and company must be selected before synchronization")
         resource_type = kwargs.get("resource_type", "contacts")
-        if resource_type not in {"customers", "vendors", "contacts", "items"}:
+        if resource_type not in BusinessCentralClient.RESOURCE_ENDPOINTS:
             raise ValueError(f"Business Central synchronization does not support resource '{resource_type}'")
         raw_items = await self.client(integration, session).list_resource(
             environment_name, company_id, resource_type, kwargs.get("modified_since")

@@ -12,6 +12,8 @@ import type {
   BusinessCentralEnvironment,
   BusinessCentralEnvironmentsResponse,
   BusinessCentralCompany,
+  BusinessCentralRecordsResponse,
+  BusinessCentralResourceType,
 } from '@/types/integration'
 import type { BooksContactStats, BooksContactsResponse, BooksInvoiceStats, BooksTransactionsResponse, BooksTransactionStats, BooksPurchasesResponse } from '@/types/books'
 import type {
@@ -100,6 +102,18 @@ export const integrationsApi = {
       `/integrations/business-central/${integrationId}/companies/${encodeURIComponent(companyId)}/select`,
       null,
       { params: { environment_name: environmentName } }
+    )
+    return response.data
+  },
+
+  listBusinessCentralRecords: async (
+    integrationId: string,
+    resourceType: BusinessCentralResourceType,
+    params: { page: number; per_page: number; search?: string; subtype?: string },
+  ): Promise<BusinessCentralRecordsResponse> => {
+    const response = await apiClient.get<BusinessCentralRecordsResponse>(
+      `/integrations/${integrationId}/records`,
+      { params: { resource_type: resourceType, ...params } },
     )
     return response.data
   },

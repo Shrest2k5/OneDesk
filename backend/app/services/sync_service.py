@@ -21,7 +21,10 @@ SUPPORTED_RESOURCES_BY_CONNECTION = {
         "contacts", "customers", "vendors", "invoices", "bills", "credit_notes",
         "payments", "transactions", "journal_entries", "bank_transactions",
     }),
-    ("business_central", "erp"): frozenset({"customers", "vendors", "contacts", "items"}),
+    ("business_central", "erp"): frozenset({
+        "customers", "vendors", "contacts", "items", "sales_invoices", "vendor_bills",
+        "credit_notes", "payments", "transactions",
+    }),
 }
 
 # Provider APIs can expose records a little after their source modification

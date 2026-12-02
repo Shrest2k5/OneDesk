@@ -82,6 +82,30 @@ export interface BusinessCentralCompany {
   raw?: Record<string, any>
 }
 
+export type BusinessCentralResourceType = 'customers' | 'vendors' | 'contacts' | 'items' | 'sales_invoices' | 'vendor_bills' | 'credit_notes' | 'payments' | 'transactions'
+
+export interface BusinessCentralRecord {
+  id: string
+  external_record_id: string
+  external_organization_id: string
+  resource_type: BusinessCentralResourceType
+  raw_data: Record<string, any>
+  source_created_at?: string | null
+  source_modified_at?: string | null
+  last_synced_at: string
+}
+
+export interface BusinessCentralRecordsResponse {
+  data: BusinessCentralRecord[]
+  pagination: {
+    page: number
+    per_page: number
+    count: number
+    total: number
+    more_records: boolean
+  }
+}
+
 export interface ConnectionHealthStatus {
   status: 'connected' | 'error' | 'revoked'
   provider: string

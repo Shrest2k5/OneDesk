@@ -29,7 +29,7 @@ RESOURCE_TYPES_BY_PRODUCT = {
     # the shared task supports the paginated resources implemented by the ERP adapter.
     "books": ("contacts", "invoices"),
     "erp": (
-        "contacts", "customers", "vendors", "items", "invoices", "bills",
+        "contacts", "customers", "vendors", "items", "sales_invoices", "vendor_bills", "credit_notes", "payments", "transactions", "invoices", "bills",
         "credit_notes", "payments", "transactions", "journal_entries", "bank_transactions",
     ),
 }

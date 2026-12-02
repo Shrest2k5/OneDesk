@@ -8,6 +8,11 @@ export type SyncResourceType =
   | 'customers'
   | 'vendors'
   | 'items'
+  | 'sales_invoices'
+  | 'vendor_bills'
+  | 'credit_notes'
+  | 'payments'
+  | 'transactions'
 
 export interface SyncRequest {
   resource_type: SyncResourceType

@@ -29,6 +29,9 @@ import { DealsPage } from '@/pages/crm/DealsPage'
 import { AccountsPage } from '@/pages/crm/AccountsPage'
 import { SyncCenterPage } from '@/pages/sync/SyncCenterPage'
 import { ActivityPage } from '@/pages/activity/ActivityPage'
+import { BusinessCentralRecordsPage } from '@/pages/business-central/BusinessCentralRecordsPage'
+import { BusinessCentralSyncHistoryPage } from '@/pages/business-central/BusinessCentralSyncHistoryPage'
+import { BusinessCentralFinancialPage } from '@/pages/business-central/BusinessCentralFinancialPage'
 import { SettingsPage } from '@/pages/settings/SettingsPage'
 
 const queryClient = new QueryClient({
@@ -78,6 +81,16 @@ export const App: React.FC = () => {
                 <Route path="/odoo/transactions" element={<OdooTransactionsPage />} />
                 <Route path="/sync" element={<SyncCenterPage />} />
                 <Route path="/activity" element={<ActivityPage />} />
+                <Route path="/business-central/customers" element={<BusinessCentralRecordsPage resourceType="customers" />} />
+                <Route path="/business-central/vendors" element={<BusinessCentralRecordsPage resourceType="vendors" />} />
+                <Route path="/business-central/contacts" element={<BusinessCentralRecordsPage resourceType="contacts" />} />
+                <Route path="/business-central/items" element={<BusinessCentralRecordsPage resourceType="items" />} />
+                <Route path="/business-central/invoices" element={<BusinessCentralFinancialPage resourceType="sales_invoices" />} />
+                <Route path="/business-central/bills" element={<BusinessCentralFinancialPage resourceType="vendor_bills" />} />
+                <Route path="/business-central/credit-notes" element={<BusinessCentralFinancialPage resourceType="credit_notes" />} />
+                <Route path="/business-central/payments" element={<BusinessCentralFinancialPage resourceType="payments" />} />
+                <Route path="/business-central/transactions" element={<BusinessCentralFinancialPage resourceType="transactions" />} />
+                <Route path="/business-central/sync-history" element={<BusinessCentralSyncHistoryPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>
             </Route>

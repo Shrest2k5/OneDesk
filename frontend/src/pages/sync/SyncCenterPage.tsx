@@ -41,7 +41,7 @@ export const SyncCenterPage: React.FC = () => {
   const isBusinessCentral = selectedIntegration?.provider === 'business_central'
   const canStartSync = !!resolvedIntegrationId && (!isBusinessCentral || selectedIntegration?.status === 'active')
   const resourceOptions: SyncResourceType[] = isBusinessCentral
-    ? ['customers', 'vendors', 'contacts', 'items']
+    ? ['customers', 'vendors', 'contacts', 'items', 'sales_invoices', 'vendor_bills', 'credit_notes', 'payments', 'transactions']
     : ['contacts', 'leads', 'deals', 'accounts']
 
   const selectedResourceType = resourceOptions.includes(resourceType) ? resourceType : resourceOptions[0]

@@ -31,6 +31,7 @@ import type {
   OdooTransactionStats,
   OdooFinancialResponse,
 } from '@/types/odoo'
+import type { StandardizedInvoiceListParams, StandardizedInvoicesResponse } from '@/types/standardizedInvoice'
 
 export const integrationsApi = {
   list: async (): Promise<Integration[]> => {
@@ -40,6 +41,11 @@ export const integrationsApi = {
 
   get: async (id: string): Promise<Integration> => {
     const response = await apiClient.get<Integration>(`/integrations/${id}`)
+    return response.data
+  },
+
+  listStandardizedInvoices: async (integrationId: string, params: StandardizedInvoiceListParams): Promise<StandardizedInvoicesResponse> => {
+    const response = await apiClient.get<StandardizedInvoicesResponse>(`/integrations/${integrationId}/standardized/invoices`, { params })
     return response.data
   },
 

@@ -11,6 +11,10 @@ from app.models.user import User
 from app.models.integration_record import IntegrationRecord
 from app.services.integration_service import IntegrationService
 from app.integrations.business_central.client import BusinessCentralAPIError
+from app.schemas.invoice import StandardizedInvoicesResponse
+from app.schemas.party import PartyType, StandardizedPartiesResponse
+from app.services.standardized_invoice_service import StandardizedInvoiceService
+from app.services.standardized_party_service import StandardizedPartyService
 
 router = APIRouter(prefix="/integrations", tags=["Integration Management"])
 
@@ -128,6 +132,62 @@ class BusinessCentralRecordResponse(BaseModel):
 class BusinessCentralRecordsResponse(BaseModel):
     data: List[BusinessCentralRecordResponse]
     pagination: Dict[str, Any]
+
+
+@router.get(
+    "/{integration_id}/standardized/invoices",
+    response_model=StandardizedInvoicesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List provider-neutral standardized invoices",
+)
+async def list_standardized_invoices(
+    integration_id: uuid.UUID,
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=25, ge=1, le=500),
+    search: Optional[str] = Query(None, max_length=200),
+    document_status: Optional[str] = Query(None, max_length=50),
+    payment_status: Optional[str] = Query(None, max_length=50),
+    customer_id: Optional[str] = Query(None, max_length=100),
+    sort_by: str = Query("invoice_date", pattern="^(invoice_date|total)$"),
+    sort_order: str = Query("desc", pattern="^(asc|desc)$"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    integration = await IntegrationService(session).get_user_integration(current_user.id, integration_id)
+    if (integration.provider, integration.product) not in {("zoho", "books"), ("odoo", "erp")}:
+        raise HTTPException(status_code=400, detail="Standardized invoices are supported for Zoho Books and Odoo only.")
+    result = await StandardizedInvoiceService(session, integration).list_invoices(
+        page=page, per_page=per_page, search=search, document_status=document_status,
+        payment_status=payment_status, customer_id=customer_id, sort_by=sort_by, sort_order=sort_order,
+    )
+    return result
+
+
+@router.get(
+    "/{integration_id}/standardized/parties",
+    response_model=StandardizedPartiesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List provider-neutral standardized parties",
+)
+async def list_standardized_parties(
+    integration_id: uuid.UUID,
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=25, ge=1, le=500),
+    search: Optional[str] = Query(None, max_length=200),
+    party_type: Optional[PartyType] = Query(None),
+    include_archived: bool = True,
+    sort_by: str = Query("name", pattern="^(name|created_at|updated_at)$"),
+    sort_order: str = Query("asc", pattern="^(asc|desc)$"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    integration = await IntegrationService(session).get_user_integration(current_user.id, integration_id)
+    if (integration.provider, integration.product) not in {("zoho", "books"), ("odoo", "erp")}:
+        raise HTTPException(status_code=400, detail="Standardized parties are supported for Zoho Books and Odoo only.")
+    return await StandardizedPartyService(session, integration).list_parties(
+        page=page, per_page=per_page, search=search, party_type=party_type,
+        include_archived=include_archived, sort_by=sort_by, sort_order=sort_order,
+    )
 
 
 @router.get(

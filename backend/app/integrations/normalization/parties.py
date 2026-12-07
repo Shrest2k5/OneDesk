@@ -4,6 +4,11 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 from app.schemas.party import PartyType, StandardAddress, StandardParty
 
 
+def _odoo_optional(value: Any) -> Any:
+    """Odoo uses JSON false for empty nullable fields; retain real booleans."""
+    return None if value is False else value
+
+
 def _datetime(value: Any) -> Optional[datetime]:
     if not value:
         return None
@@ -16,13 +21,14 @@ def _datetime(value: Any) -> Optional[datetime]:
 
 
 def _many2one(value: Any) -> Optional[Tuple[str, Optional[str]]]:
+    value = _odoo_optional(value)
     if isinstance(value, dict):
         identifier = value.get("id")
         if identifier is None:
             return None
-        return str(identifier), value.get("name")
+        return str(identifier), _odoo_optional(value.get("name"))
     if isinstance(value, (list, tuple)) and value:
-        return str(value[0]), value[1] if len(value) > 1 else None
+        return str(value[0]), _odoo_optional(value[1]) if len(value) > 1 else None
     return None
 
 
@@ -99,10 +105,10 @@ def map_odoo_partner_to_standard_party(payload: Dict[str, Any]) -> StandardParty
         is_vendor = False
 
     address_values = {
-        "street": payload.get("street"),
-        "street2": payload.get("street2"),
-        "city": payload.get("city"),
-        "postal_code": payload.get("zip", payload.get("postal_code")),
+        "street": _odoo_optional(payload.get("street")),
+        "street2": _odoo_optional(payload.get("street2")),
+        "city": _odoo_optional(payload.get("city")),
+        "postal_code": _odoo_optional(payload.get("zip", payload.get("postal_code"))),
         "state": _many2one(payload.get("state_id", payload.get("state"))),
         "country": _many2one(payload.get("country_id", payload.get("country"))),
     }
@@ -130,11 +136,11 @@ def map_odoo_partner_to_standard_party(payload: Dict[str, Any]) -> StandardParty
         id=str(partner_id),
         external_id=str(partner_id),
         party_types=party_types,
-        display_name=payload.get("name") or payload.get("display_name"),
-        legal_name=payload.get("name") if payload.get("is_company") else None,
-        email=payload.get("email"),
-        phone=payload.get("phone"),
-        mobile=payload.get("mobile"),
+        display_name=_odoo_optional(payload.get("name")) or _odoo_optional(payload.get("display_name")),
+        legal_name=_odoo_optional(payload.get("name")) if payload.get("is_company") else None,
+        email=_odoo_optional(payload.get("email")),
+        phone=_odoo_optional(payload.get("phone")),
+        mobile=_odoo_optional(payload.get("mobile")),
         is_company=payload.get("is_company") if isinstance(payload.get("is_company"), bool) else None,
         is_active=payload.get("active") if isinstance(payload.get("active"), bool) else None,
         parent_external_id=parent[0] if parent else None,

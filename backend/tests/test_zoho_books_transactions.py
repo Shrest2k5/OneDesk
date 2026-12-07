@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.zoho.books_client import ZohoBooksClient
 from app.integrations.zoho.books_integration import ZohoBooksIntegration
+from app.integrations.zoho.exceptions import ZohoAPIError
 from app.models.integration import Integration
 from app.models.integration_record import IntegrationRecord
 from app.models.user import User
@@ -96,12 +97,49 @@ async def test_shared_books_adapter_maps_contacts_and_pagination(db_session):
 async def test_financial_client_passes_org_dates_and_pagination_context(db_session):
     _, integration = await setup_books(db_session)
     client = ZohoBooksClient(integration, db_session, token_manager=type("Tokens", (), {"get_valid_access_token": AsyncMock(return_value="token")})())
-    response = httpx.Response(200, json={"code": 0, "customer_payments": [{"payment_id": "cp-1"}], "page_context": {"page": 2, "has_more_page": True}}, request=httpx.Request("GET", "https://www.zohoapis.eu/books/v3/customerpayments"))
+    response = httpx.Response(200, json={"code": 0, "customerpayments": [{"payment_id": "cp-1"}], "page_context": {"page": 2, "has_more_page": True}}, request=httpx.Request("GET", "https://www.zohoapis.eu/books/v3/customerpayments"))
     with patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=response) as request:
-        result = await client.list_financial_page("org-1", "customerpayments", "customer_payments", 2, 200, "2026-10-01", "2026-10-31")
+        result = await client.list_financial_page("org-1", "customerpayments", "customerpayments", 2, 200, "2026-10-01", "2026-10-31")
     assert result["items"][0]["payment_id"] == "cp-1"
     assert result["page_context"]["has_more_page"] is True
     assert request.call_args.kwargs["params"] == {"organization_id": "org-1", "page": 2, "per_page": 200, "date_start": "2026-10-01", "date_end": "2026-10-31"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload, expected_count", [
+    ({"customerpayments": [{"payment_id": "cp-1"}], "page_context": {}}, 1),
+    ({"customerpayments": [], "page_context": {}}, 0),
+])
+async def test_financial_client_distinguishes_present_empty_and_populated_lists(db_session, payload, expected_count):
+    _, integration = await setup_books(db_session)
+    client = ZohoBooksClient(integration, db_session, token_manager=type("Tokens", (), {"get_valid_access_token": AsyncMock(return_value="token")})())
+    response = httpx.Response(200, json={"code": 0, **payload}, request=httpx.Request("GET", "https://www.zohoapis.eu/books/v3/customerpayments"))
+    with patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=response):
+        result = await client.list_financial_page("org-1", "customerpayments", "customerpayments")
+    assert len(result["items"]) == expected_count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("items", [[{"sales_receipt_id": "sr-1"}], []])
+async def test_financial_client_uses_sales_receipts_response_key(db_session, items):
+    _, integration = await setup_books(db_session)
+    client = ZohoBooksClient(integration, db_session, token_manager=type("Tokens", (), {"get_valid_access_token": AsyncMock(return_value="token")})())
+    response = httpx.Response(200, json={"code": 0, "sales_receipts": items, "page_context": {}}, request=httpx.Request("GET", "https://www.zohoapis.eu/books/v3/salesreceipts"))
+    with patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=response):
+        result = await client.list_financial_page("org-1", "salesreceipts", "sales_receipts")
+    assert result["items"] == items
+
+
+@pytest.mark.asyncio
+async def test_financial_client_rejects_missing_response_key_without_logging_data(db_session, caplog):
+    _, integration = await setup_books(db_session)
+    client = ZohoBooksClient(integration, db_session, token_manager=type("Tokens", (), {"get_valid_access_token": AsyncMock(return_value="token")})())
+    response = httpx.Response(200, json={"code": 0, "page_context": {"has_more_page": False}, "unexpected": [{"payment_id": "secret-id"}]}, request=httpx.Request("GET", "https://www.zohoapis.eu/books/v3/customerpayments"))
+    with patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=response), pytest.raises(ZohoAPIError, match="missing the expected 'customerpayments' list"):
+        await client.list_financial_page("org-1", "customerpayments", "customerpayments")
+    assert "secret-id" not in caplog.text
+    assert "customerpayments" in caplog.text
+    assert "unexpected" in caplog.text
 
 
 @pytest.mark.asyncio

@@ -45,6 +45,7 @@ class IntegrationRecordRepository:
         external_record_id = (
             payload.get("id") or payload.get("contact_id") or payload.get("invoice_id")
             or payload.get("bill_id") or payload.get("vendor_credit_id")
+            or payload.get("creditnote_id") or payload.get("credit_note_id")
             or payload.get("payment_id") or payload.get("payment_refund_id")
             or payload.get("creditnote_refund_id") or payload.get("vendorpayment_refund_id")
             or payload.get("transaction_id") or payload.get("sales_receipt_id")

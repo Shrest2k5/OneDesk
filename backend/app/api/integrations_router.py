@@ -12,9 +12,15 @@ from app.models.integration_record import IntegrationRecord
 from app.services.integration_service import IntegrationService
 from app.integrations.business_central.client import BusinessCentralAPIError
 from app.schemas.invoice import StandardizedInvoicesResponse
+from app.schemas.bill import StandardizedBillsResponse
 from app.schemas.party import PartyType, StandardizedPartiesResponse
+from app.schemas.credit_note import StandardizedCreditNotesResponse
+from app.schemas.payment import StandardizedPaymentsResponse
 from app.services.standardized_invoice_service import StandardizedInvoiceService
 from app.services.standardized_party_service import StandardizedPartyService
+from app.services.standardized_bill_service import StandardizedBillService
+from app.services.standardized_credit_note_service import StandardizedCreditNoteService
+from app.services.standardized_payment_service import StandardizedPaymentService
 
 router = APIRouter(prefix="/integrations", tags=["Integration Management"])
 
@@ -161,6 +167,92 @@ async def list_standardized_invoices(
         payment_status=payment_status, customer_id=customer_id, sort_by=sort_by, sort_order=sort_order,
     )
     return result
+
+
+@router.get(
+    "/{integration_id}/standardized/bills",
+    response_model=StandardizedBillsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List provider-neutral standardized vendor bills",
+)
+async def list_standardized_bills(
+    integration_id: uuid.UUID,
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=25, ge=1, le=500),
+    search: Optional[str] = Query(None, max_length=200),
+    document_status: Optional[str] = Query(None, max_length=50),
+    payment_status: Optional[str] = Query(None, max_length=50),
+    vendor_id: Optional[str] = Query(None, max_length=100),
+    sort_by: str = Query("bill_date", pattern="^(bill_date|total)$"),
+    sort_order: str = Query("desc", pattern="^(asc|desc)$"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    integration = await IntegrationService(session).get_user_integration(current_user.id, integration_id)
+    if (integration.provider, integration.product) not in {("zoho", "books"), ("odoo", "erp")}:
+        raise HTTPException(status_code=400, detail="Standardized bills are supported for Zoho Books and Odoo only.")
+    return await StandardizedBillService(session, integration).list_bills(
+        page=page, per_page=per_page, search=search, document_status=document_status,
+        payment_status=payment_status, vendor_id=vendor_id, sort_by=sort_by, sort_order=sort_order,
+    )
+
+
+@router.get(
+    "/{integration_id}/standardized/credit-notes",
+    response_model=StandardizedCreditNotesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List provider-neutral standardized credit notes",
+)
+async def list_standardized_credit_notes(
+    integration_id: uuid.UUID,
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=25, ge=1, le=500),
+    search: Optional[str] = Query(None, max_length=200),
+    party_type: Optional[str] = Query(None, pattern="^(customer|vendor)$"),
+    status: Optional[str] = Query(None, max_length=50),
+    settlement_status: Optional[str] = Query(None, max_length=50),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    sort_by: str = Query("credit_note_date", pattern="^(credit_note_date|total)$"),
+    sort_order: str = Query("desc", pattern="^(asc|desc)$"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    integration = await IntegrationService(session).get_user_integration(current_user.id, integration_id)
+    return await StandardizedCreditNoteService(session, integration).list_credit_notes(
+        page=page, per_page=per_page, search=search, party_type=party_type,
+        status=status, settlement_status=settlement_status, start_date=start_date,
+        end_date=end_date, sort_by=sort_by, sort_order=sort_order,
+    )
+
+
+@router.get(
+    "/{integration_id}/standardized/payments",
+    response_model=StandardizedPaymentsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List provider-neutral standardized payments",
+)
+async def list_standardized_payments(
+    integration_id: uuid.UUID,
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=25, ge=1, le=500),
+    search: Optional[str] = Query(None, max_length=200),
+    direction: Optional[str] = Query(None, pattern="^(inbound|outbound)$"),
+    party_type: Optional[str] = Query(None, pattern="^(customer|vendor)$"),
+    status: Optional[str] = Query(None, max_length=50),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    sort_by: str = Query("payment_date", pattern="^(payment_date|amount)$"),
+    sort_order: str = Query("desc", pattern="^(asc|desc)$"),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    integration = await IntegrationService(session).get_user_integration(current_user.id, integration_id)
+    return await StandardizedPaymentService(session, integration).list_payments(
+        page=page, per_page=per_page, search=search, direction=direction,
+        party_type=party_type, status=status, start_date=start_date,
+        end_date=end_date, sort_by=sort_by, sort_order=sort_order,
+    )
 
 
 @router.get(

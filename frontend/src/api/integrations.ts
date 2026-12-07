@@ -32,6 +32,10 @@ import type {
   OdooFinancialResponse,
 } from '@/types/odoo'
 import type { StandardizedInvoiceListParams, StandardizedInvoicesResponse } from '@/types/standardizedInvoice'
+import type { StandardizedCreditNoteListParams, StandardizedCreditNotesResponse } from '@/types/standardizedCreditNote'
+import type { StandardizedPartiesResponse, StandardizedPartyListParams } from '@/types/standardizedParty'
+import type { StandardizedBillListParams, StandardizedBillsResponse } from '@/types/standardizedBill'
+import type { StandardizedPaymentListParams, StandardizedPaymentsResponse } from '@/types/standardizedPayment'
 
 export const integrationsApi = {
   list: async (): Promise<Integration[]> => {
@@ -46,6 +50,24 @@ export const integrationsApi = {
 
   listStandardizedInvoices: async (integrationId: string, params: StandardizedInvoiceListParams): Promise<StandardizedInvoicesResponse> => {
     const response = await apiClient.get<StandardizedInvoicesResponse>(`/integrations/${integrationId}/standardized/invoices`, { params })
+    return response.data
+  },
+
+  listStandardizedParties: async (integrationId: string, params: StandardizedPartyListParams): Promise<StandardizedPartiesResponse> => {
+    const response = await apiClient.get<StandardizedPartiesResponse>(`/integrations/${integrationId}/standardized/parties`, { params })
+    return response.data
+  },
+
+  listStandardizedBills: async (integrationId: string, params: StandardizedBillListParams): Promise<StandardizedBillsResponse> => {
+    const response = await apiClient.get<StandardizedBillsResponse>(`/integrations/${integrationId}/standardized/bills`, { params })
+    return response.data
+  },
+  listStandardizedCreditNotes: async (integrationId: string, params: StandardizedCreditNoteListParams): Promise<StandardizedCreditNotesResponse> => {
+    const response = await apiClient.get<StandardizedCreditNotesResponse>(`/integrations/${integrationId}/standardized/credit-notes`, { params })
+    return response.data
+  },
+  listStandardizedPayments: async (integrationId: string, params: StandardizedPaymentListParams): Promise<StandardizedPaymentsResponse> => {
+    const response = await apiClient.get<StandardizedPaymentsResponse>(`/integrations/${integrationId}/standardized/payments`, { params })
     return response.data
   },
 

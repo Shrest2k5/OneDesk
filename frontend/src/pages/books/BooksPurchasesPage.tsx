@@ -9,10 +9,12 @@ import { Pagination } from '@/components/common/Pagination'
 import { Badge } from '@/components/common/Badge'
 import type { BooksPurchase } from '@/types/books'
 import type { ApiError } from '@/api/client'
+import { StandardizedBillsView } from '@/components/bills/StandardizedBillsView'
+import { StandardizedCreditNotesView } from '@/components/creditNotes/StandardizedCreditNotesView'
 
 const money = (value: unknown, currency?: string | null) => `${currency || ''} ${Number(value || 0).toFixed(2)}`.trim()
 const dateText = (value?: string | null) => value ? new Date(value).toLocaleDateString() : '—'
-const tabs = [{ key: 'bills', label: 'Bills' }, { key: 'vendor-credits', label: 'Vendor Credits' }, { key: 'vendor-payments', label: 'Vendor Payments' }]
+const tabs = [{ key: 'bills', label: 'Bills' }, { key: 'vendor-credits', label: 'Vendor Credits' }, { key: 'customer-credit-notes', label: 'Customer Credit Notes' }, { key: 'vendor-payments', label: 'Vendor Payments' }]
 
 export function BooksPurchasesPage() {
   const { getIntegrationForProduct, isLoading: integrationsLoading } = useIntegrations()
@@ -27,6 +29,9 @@ export function BooksPurchasesPage() {
   const syncError = query.data?.sync.error || ((refresh.error as ApiError | null)?.message)
   const authorizationRequired = Boolean(syncError && /authorization failed|not authorized|permission/i.test(syncError))
   useEffect(() => { setPage(1) }, [tab, start, end, search, status])
+  const tabNavigation = <div className="flex gap-1 border-b border-slate-100 p-3">{tabs.map(item => <button key={item.key} onClick={() => setTab(item.key)} className={`rounded-lg px-3 py-2 text-xs font-semibold ${tab === item.key ? 'bg-indigo-50 text-indigo-700' : 'text-slate-500 hover:bg-slate-50'}`}>{item.label}</button>)}</div>
+  if (tab === 'customer-credit-notes' && enabled) return <div className="space-y-4">{tabNavigation}<StandardizedCreditNotesView product="books" provider="zoho" title="Zoho Books Customer Credit Notes" description="Standardized customer credit notes from the selected Books organization." emptyDescription="Synchronize your selected organization to retrieve customer credit notes." refresh={() => integrationsApi.refreshBooksPurchases(id!, { start_date: start || undefined, end_date: end || undefined })} /></div>
+  if (tab === 'bills' && enabled) return <div className="space-y-4">{tabNavigation}<StandardizedBillsView product="books" provider="zoho" title="Zoho Books Vendor Bills" description="Standardized vendor bills from the selected Books organization." emptyDescription="Synchronize your selected organization to retrieve vendor bills." refresh={() => integrationsApi.refreshBooksPurchases(id!, { start_date: start || undefined, end_date: end || undefined })} /></div>
   return <div className="space-y-4">
     <div className="flex items-center justify-between"><div><h1 className="text-xl font-bold text-slate-900">Purchases</h1><p className="text-xs text-slate-500">Zoho Books bills, vendor credits, and vendor payments</p>{syncStatus === 'in_progress' && <p className="mt-1 text-xs text-indigo-600">Synchronization in progress…</p>}{syncStatus === 'failed' && <p className="mt-1 text-xs text-red-600">Last synchronization failed: {query.data?.sync.error}</p>}</div><button className="flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs text-white disabled:opacity-50" disabled={syncing || !enabled} onClick={() => refresh.mutate()}><RefreshCw className="h-4 w-4" />{syncing ? 'Synchronizing…' : 'Synchronize'}</button></div>
     {refresh.isError && <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700">Synchronization failed: {(refresh.error as Error).message}</div>}

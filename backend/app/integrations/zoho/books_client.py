@@ -178,7 +178,23 @@ class ZohoBooksClient:
         if end_date:
             params["date_end"] = end_date
         payload = await self._execute_request("GET", endpoint, params=params)
-        items = payload.get(response_key, [])
+        if response_key not in payload:
+            list_counts = {
+                str(key): len(value)
+                for key, value in payload.items()
+                if isinstance(value, list)
+            }
+            logger.warning(
+                "Zoho Books response missing expected list: endpoint=%s expected_key=%s top_level_keys=%s list_counts=%s",
+                endpoint,
+                response_key,
+                sorted(str(key) for key in payload),
+                list_counts,
+            )
+            raise ZohoAPIError(
+                f"Zoho Books {endpoint} response is missing the expected '{response_key}' list."
+            )
+        items = payload[response_key]
         if items is None:
             items = []
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
@@ -199,3 +215,8 @@ class ZohoBooksClient:
     async def list_vendor_credits_page(self, organization_id: str, page: int = 1, per_page: int = 200,
                                        start_date: Optional[str] = None, end_date: Optional[str] = None) -> Dict[str, Any]:
         return await self.list_financial_page(organization_id, "vendorcredits", "vendor_credits", page, per_page, start_date, end_date)
+
+    async def list_customer_credit_notes_page(self, organization_id: str, page: int = 1, per_page: int = 200,
+                                              start_date: Optional[str] = None, end_date: Optional[str] = None) -> Dict[str, Any]:
+        """Fetch customer credit-note documents, distinct from credit-note refunds."""
+        return await self.list_financial_page(organization_id, "creditnotes", "creditnotes", page, per_page, start_date, end_date)

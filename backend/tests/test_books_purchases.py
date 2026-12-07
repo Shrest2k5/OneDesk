@@ -13,6 +13,7 @@ from app.models.integration_record import IntegrationRecord
 from app.models.user import User
 from app.services.books_purchases_service import BooksPurchasesService
 from app.workers.sync_worker import sync_books_purchases_task
+from app.workers.sync_worker import sync_books_customer_credit_notes_task
 
 
 async def setup_books(db_session):
@@ -62,3 +63,41 @@ async def test_purchase_sync_upserts_pages_and_filters_dates(db_session):
 
 def test_purchases_celery_task_is_registered():
     assert sync_books_purchases_task.name == "app.workers.sync_worker.sync_books_purchases_task"
+
+
+@pytest.mark.asyncio
+async def test_purchase_refresh_dispatches_both_tasks_once_with_same_scope_and_dates(db_session):
+    from app.integrations.zoho import books_router
+
+    _, integration = await setup_books(db_session)
+    purchases = type("Purchases", (), {
+        "integration": integration,
+        "status": AsyncMock(return_value={"status": "never_synced"}),
+        "synchronize": AsyncMock(return_value=type("Job", (), {"id": uuid.uuid4(), "status": "completed", "records_processed": 0, "records_inserted": 0, "records_updated": 0, "records_failed": 0, "successful_at": None, "error_message": None})()),
+    })()
+    credit_notes = type("CreditNotes", (), {"status": AsyncMock(return_value={"status": "never_synced"})})()
+    purchases_task = type("Task", (), {"delay": staticmethod(lambda *args: type("Result", (), {"id": "p-task"})())})()
+    credit_task = type("Task", (), {"delay": staticmethod(lambda *args: type("Result", (), {"id": "c-task"})())})()
+    with patch.object(books_router, "_books_purchases_service", AsyncMock(return_value=purchases)), \
+         patch.object(books_router, "BooksCreditNotesService", return_value=credit_notes), \
+         patch("app.workers.sync_worker.sync_books_purchases_task", purchases_task), \
+         patch("app.workers.sync_worker.sync_books_customer_credit_notes_task", credit_task):
+        result = await books_router.refresh_books_purchases(
+            integration.id, "2026-01-01", "2026-01-31", True, current_user=object(), session=db_session
+        )
+    assert result["task_id"] == "p-task"
+    assert result["credit_note_task_id"] == "c-task"
+    assert result["resource_type"] == "purchases"
+
+
+@pytest.mark.asyncio
+async def test_purchase_refresh_does_not_duplicate_when_credit_note_sync_is_active(db_session):
+    from app.integrations.zoho import books_router
+
+    _, integration = await setup_books(db_session)
+    purchases = type("Purchases", (), {"integration": integration, "status": AsyncMock(return_value={"status": "never_synced"})})()
+    credit_notes = type("CreditNotes", (), {"status": AsyncMock(return_value={"status": "in_progress", "sync_id": "credit-job"})})()
+    with patch.object(books_router, "_books_purchases_service", AsyncMock(return_value=purchases)), patch.object(books_router, "BooksCreditNotesService", return_value=credit_notes):
+        result = await books_router.refresh_books_purchases(integration.id, async_mode=True, current_user=object(), session=db_session)
+    assert result["status"] == "in_progress"
+    assert result["sync_id"] == "credit-job"

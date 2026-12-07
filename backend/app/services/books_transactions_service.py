@@ -15,9 +15,9 @@ from app.repositories.integration_record_repository import IntegrationRecordRepo
 
 class BooksTransactionsService:
     MODULES = {
-        "customer_payments": ("customerpayments", "customer_payments", "payment_id"),
+        "customer_payments": ("customerpayments", "customerpayments", "payment_id"),
         "vendor_payments": ("vendorpayments", "vendorpayments", "payment_id"),
-        "sales_receipts": ("salesreceipts", "salesreceipts", "sales_receipt_id"),
+        "sales_receipts": ("salesreceipts", "sales_receipts", "sales_receipt_id"),
         "credit_note_refunds": ("creditnotes/refunds", "creditnote_refunds", "creditnote_refund_id"),
         "customer_payment_refunds": (None, "payment_refunds", "payment_refund_id"),
         "vendor_payment_refunds": (None, "vendorpayment_refunds", "vendorpayment_refund_id"),

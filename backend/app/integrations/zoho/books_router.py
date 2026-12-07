@@ -22,6 +22,7 @@ from app.services.books_contacts_service import BooksContactsService
 from app.services.books_invoices_service import BooksInvoicesService
 from app.services.books_transactions_service import BooksTransactionsService
 from app.services.books_purchases_service import BooksPurchasesService
+from app.services.books_credit_notes_service import BooksCreditNotesService
 
 router = APIRouter(prefix="/integrations/zoho/books", tags=["Zoho Books Integration"])
 
@@ -376,15 +377,22 @@ async def refresh_books_purchases(
     current_user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db),
 ):
     service = await _books_purchases_service(integration_id, current_user, session)
+    credit_note_service = BooksCreditNotesService(session, service.integration)
     if async_mode:
         current = await service.status()
         if current["status"] == "in_progress":
             return current
+        credit_note_current = await credit_note_service.status()
+        if credit_note_current["status"] == "in_progress":
+            return credit_note_current
         from app.workers.sync_worker import sync_books_purchases_task
+        from app.workers.sync_worker import sync_books_customer_credit_notes_task
         task = sync_books_purchases_task.delay(str(integration_id), start_date, end_date)
-        return {"status": "queued", "task_id": task.id, "resource_type": "purchases"}
+        credit_note_task = sync_books_customer_credit_notes_task.delay(str(integration_id), start_date, end_date)
+        return {"status": "queued", "task_id": task.id, "credit_note_task_id": credit_note_task.id, "resource_type": "purchases"}
     job = await service.synchronize(start_date, end_date)
-    return {"status": job.status, "sync_id": str(job.id), "records_processed": job.records_processed, "records_inserted": job.records_inserted, "records_updated": job.records_updated, "records_failed": job.records_failed, "last_successful_sync": job.successful_at, "error": job.error_message}
+    credit_note_job = await credit_note_service.synchronize(start_date, end_date)
+    return {"status": job.status, "sync_id": str(job.id), "records_processed": job.records_processed, "records_inserted": job.records_inserted, "records_updated": job.records_updated, "records_failed": job.records_failed, "last_successful_sync": job.successful_at, "error": job.error_message, "credit_note_sync_id": str(credit_note_job.id), "credit_note_status": credit_note_job.status, "credit_note_error": credit_note_job.error_message}
 
 
 @router.put("/{integration_id}/organizations/{external_organization_id}/select", response_model=BooksOrganizationResponse)
